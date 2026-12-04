@@ -309,7 +309,7 @@ Auto-detects:
 ```
 </details>
 
-### Jira (7)
+### Jira (9)
 
 | Tool | Description | Confirmation |
 |------|-------------|:---:|
@@ -320,6 +320,8 @@ Auto-detects:
 | `df_assign` | Assign issue to current user | -- |
 | `df_comment` | Comment on an issue | Yes |
 | `df_update_description` | Replace the complete description of an issue assigned to the current user | Yes |
+| `df_get_description` | Read the original description and a lossy readable view | -- |
+| `df_edit_description` | Edit selected description content while preserving other content | Yes |
 
 `df_update_description` takes `issueKey`, `description` (the complete replacement text),
 and optional `confirm`. Without `confirm: true` it previews the replacement and makes
@@ -335,6 +337,79 @@ may interpret using its configured renderer. Formatting, links, and other rich c
 from the previous description are not preserved. Authorization is checked immediately
 before the write, but Jira does not provide an atomic assignee-and-edit operation here:
 a concurrent reassignment between the check and the update remains a race.
+
+### Editing descriptions without flattening formatting
+
+Use `df_get_description({"issueKey":"PROJ-123"})` to retrieve `raw` (the complete
+Cloud ADF document, Server text, or `null`), a **lossy** `text` view, and its
+`revision`. Do not reconstruct a document from `text`: it omits information.
+
+Call `df_edit_description` with `issueKey` and `operations` to preview. It returns
+`before`, `after`, `revision`, and `confirmationToken`; inspect the proposed change.
+To execute, repeat the exact same operations with that revision, token, and
+`confirm: true`. The current account must be the assignee on both calls. A changed
+description or operations invalidate the confirmation. The token is a deterministic
+integrity check, not an authorization credential or proof of human approval.
+
+For Cloud, ADF `path` is an array of zero-based indexes, one for each nested
+`content` array: `[0, 0]` selects the first child of the first top-level node.
+Operations are applied in order, so later paths refer to the modified tree:
+
+```json
+{"issueKey":"PROJ-123","operations":[
+  {"op":"replaceText","path":[0,0],"text":"New heading"},
+  {"op":"setMarks","path":[1,0],"marks":[{"type":"strong"},{"type":"link","attrs":{"href":"https://example.com"}}]},
+  {"op":"setTaskState","path":[2,0],"state":"DONE"}
+]}
+```
+
+Other Cloud operations: `insertNode` takes the parent `path`, a zero-based `index`,
+and a complete ADF `node`; `removeNode` takes the target `path`. These preserve
+unaffected nodes, including unknown extensions, attributes, tables, lists and marks.
+`setMarks` replaces all marks of the targeted text node; `[]` removes them. New
+nodes and marks are not fully schema-validated: Jira can reject unsupported ADF.
+`setTaskState` changes an existing ADF `taskItem` between `TODO` and `DONE`,
+preserving its other attributes. **This is experimental ADF handling, not a claim
+that Jira descriptions support these checklist nodes**; no live Jira compatibility
+has been tested.
+
+For Server/DC, `replaceFragment` replaces one exact, nonempty occurrence in the
+original text, preserving all other characters and line endings, for example:
+`{"op":"replaceFragment","find":"*old*","replacement":"*new*"}`. Missing or
+multiple occurrences are rejected. Partial edits of `null` descriptions are blocked;
+the explicit full-replacement tool remains available. The readable view and edit
+operations do not automatically convert between Markdown, ADF, or Jira wiki markup.
+
+Server/DC descriptions may contain Jira wiki text such as:
+
+```text
+h2. Release checklist
+* [ ] Review [documentation|https://example.com]
+* [x] Run tests
+|| Component || Status ||
+| API | Ready |
+```
+
+For literal checks on their own line, optionally prefixed by wiki list markers (`*`,
+`**`, etc.), use for example:
+
+```json
+{"issueKey":"PROJ-123","operations":[{"op":"setChecklistState","text":"Review [documentation|https://example.com]","state":"DONE"}]}
+```
+
+`TODO` sets `[ ]`; `DONE` sets `[x]` (an existing `[X]` stays uppercase if already
+checked). The complete text after the marker must match exactly, case-sensitively,
+excluding surrounding whitespace, and match exactly one check. Missing or duplicate
+matches are rejected. Only the marker character changes; line endings and all other
+wiki text remain intact. These are **textual markers**, not verified interactive
+checkboxes: rendering and interactivity depend on the Jira configuration or plugins.
+This does not operate on plugin-managed checklists or create Cloud ADF task lists.
+No live Server/DC compatibility has been verified.
+
+The revision and assignee are rechecked on confirmation but Jira's update is not an
+atomic compare-and-swap: concurrent changes or reassignment after the last read and
+before the PUT can still be overwritten. These protections do not apply to the legacy
+full-replacement tool. Verify Jira's response and reread the issue when appropriate.
 
 ### Git (7)
 
@@ -503,6 +578,14 @@ Everything lives in `~/.devflow-mcp/` — your home directory, never inside any 
 | Jira Server / Data Center | REST API v2 | Personal Access Token (Bearer) |
 
 Auto-detection via `/rest/api/2/serverInfo` -- no manual configuration needed.
+
+### Smart Checklist Server / Data Center (explicit opt-in)
+
+`df_checklist_fields`, `df_get_checklist`, and `df_update_checklist` use Smart Checklist's documented **custom field**, never `description`. Every call requires `provider: "smart-checklist-dc"`; issue calls also require `fieldId: "customfield_<digits>"`. Discovery lists string-schema candidates, not detected plugins. Updates require preview + matching revision/confirmation token, verified assignment, and exact post-PUT readback.
+
+This independent adapter is **not** evidence that the company's Jira uses Smart Checklist. Typing `[]` + Space in a description can be an editor transformation, not a plugin identifier. No target Jira ADF payload or live plugin was available for validation. No automatic adapter selection or project-config change is performed.
+
+See [setup, examples, source documentation, and concurrency limits](docs/smart-checklist-dc.md). Smart Checklist installation/field setup is an administrator-level company-instance prerequisite, not a per-user installation.
 
 ### Git providers
 

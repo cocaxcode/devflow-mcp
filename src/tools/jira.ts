@@ -1,7 +1,10 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
+import { registerChecklistTools } from './checklist.js'
 import type { Storage } from '../lib/storage.js'
 import { JiraClient } from '../lib/jira/client.js'
+import { descriptionRevision, editDescription } from '../lib/jira/description.js'
+import { markdownDescription } from '../lib/jira/markdown-description.js'
 
 /** Escapa caracteres especiales en valores JQL para prevenir inyección */
 function escapeJql(value: string): string {
@@ -39,12 +42,76 @@ async function checkOwnIssueRule(
 }
 
 export function registerJiraTools(server: McpServer, storage: Storage): void {
+  registerChecklistTools(server, storage)
+  server.tool(
+    'df_get_description',
+    'Lee la descripcion original completa (ADF en Cloud o texto en Server) y una vista legible.',
+    { issueKey: z.string().describe('Clave del issue') },
+    async ({ issueKey }) => {
+      try {
+        if (!isValidIssueKey(issueKey)) throw new Error('Formato de issue key invalido')
+        const config = await storage.resolveProject(process.cwd())
+        const client = new JiraClient(config)
+        const raw = await client.getRawDescription(issueKey)
+        if (raw !== null && ((config.jiraApiVersion === '3' && (typeof raw !== 'object' || Array.isArray(raw))) || (config.jiraApiVersion === '2' && typeof raw !== 'string'))) {
+          throw new Error('El formato de la descripcion no corresponde a la API de Jira')
+        }
+        const revision = descriptionRevision(raw)
+        return { content: [{ type: 'text' as const, text: JSON.stringify({ issueKey, raw, text: client.readableDescription(raw), revision }, null, 2) }] }
+      } catch (err) {
+        return { isError: true, content: [{ type: 'text' as const, text: `Error: ${err instanceof Error ? err.message : String(err)}` }] }
+      }
+    },
+  )
+
+  server.tool(
+    'df_edit_description',
+    'Edita descripcion preservando el resto. Cloud ADF: replaceText, setMarks, insertNode, removeNode, setTaskState experimental; Server: replaceFragment o setChecklistState para checks textuales unicos. Paths recorren indices content. Preview devuelve revision y confirmationToken; confirmar con los mismos valores y operaciones.',
+    {
+      issueKey: z.string(),
+      operations: z.array(z.discriminatedUnion('op', [
+        z.strictObject({ op: z.literal('replaceText'), path: z.array(z.number().int().nonnegative()), text: z.string().min(1) }),
+        z.strictObject({ op: z.literal('setMarks'), path: z.array(z.number().int().nonnegative()), marks: z.array(z.strictObject({ type: z.string().min(1), attrs: z.record(z.string(), z.unknown()).optional() })) }),
+        z.strictObject({ op: z.literal('setTaskState'), path: z.array(z.number().int().nonnegative()), state: z.enum(['TODO', 'DONE']) }),
+        z.strictObject({ op: z.literal('replaceFragment'), find: z.string().min(1), replacement: z.string() }),
+        z.strictObject({ op: z.literal('setChecklistState'), text: z.string().min(1), state: z.enum(['TODO', 'DONE']) }),
+        z.strictObject({ op: z.literal('insertNode'), path: z.array(z.number().int().nonnegative()), index: z.number().int().nonnegative(), node: z.object({ type: z.string().min(1) }).catchall(z.unknown()) }),
+        z.strictObject({ op: z.literal('removeNode'), path: z.array(z.number().int().nonnegative()).min(1) }),
+      ])).min(1),
+      revision: z.string().optional(),
+      confirmationToken: z.string().optional(),
+      confirm: z.boolean().optional(),
+    },
+    async ({ issueKey, operations, revision, confirmationToken, confirm }) => {
+      try {
+        if (!isValidIssueKey(issueKey)) throw new Error('Formato de issue key invalido')
+        const config = await storage.resolveProject(process.cwd())
+        const client = new JiraClient(config)
+        const before = await client.getAssignedRawDescription(issueKey)
+        if ((config.jiraApiVersion === '3' && (typeof before !== 'object' || before === null)) || (config.jiraApiVersion === '2' && typeof before !== 'string')) {
+          throw new Error('El formato de la descripcion no corresponde a la API de Jira; edicion parcial bloqueada')
+        }
+        const currentRevision = descriptionRevision(before)
+        if (confirm && (!revision || revision !== currentRevision)) throw new Error('Conflicto de revision: vuelve a obtener un preview')
+        const after = editDescription(before, operations)
+        const expectedToken = descriptionRevision({ instance: config.jiraUrl, issueKey, revision: currentRevision, operations, after })
+        if (!confirm) return { content: [{ type: 'text' as const, text: JSON.stringify({ preview: true, issueKey, revision: currentRevision, confirmationToken: expectedToken, before, after }, null, 2) }] }
+        if (!confirmationToken || confirmationToken !== expectedToken) throw new Error('La confirmacion no corresponde al preview; vuelve a previsualizar')
+        await client.updateRawDescription(issueKey, after)
+        return { content: [{ type: 'text' as const, text: JSON.stringify({ success: true, issueKey }) }] }
+      } catch (err) {
+        return { isError: true, content: [{ type: 'text' as const, text: `Error: ${err instanceof Error ? err.message : String(err)}` }] }
+      }
+    },
+  )
+
   server.tool(
     'df_update_description',
     'Reemplazar la descripcion completa de un issue asignado al usuario actual. Sin confirm devuelve preview.',
     {
       issueKey: z.string().describe('Clave del issue (ej: PROJ-123)'),
-      description: z.string().describe('Nueva descripcion completa en texto plano; reemplaza el formato anterior'),
+      description: z.string().describe('Nueva descripcion completa; reemplaza el formato anterior'),
+      format: z.enum(['plain', 'markdown']).optional().describe('Por defecto plain. Markdown limitado: tareas []/[ ]/[x]/[X] (opcional - ), encabezados # y listas planas; resto literal, sin interpretar Markdown inline. Action Items nativos requieren API v3; soporte Cloud empirico, no garantia Data Center.'),
       confirm: z.boolean().optional().describe('true para reemplazar la descripcion'),
     },
     async (params) => {
@@ -55,12 +122,23 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
         if (!await client.isAssignedToCurrentUser(params.issueKey)) {
           throw new Error('Solo se puede editar un issue asignado al usuario actual con identidad verificable')
         }
+        const parsed = params.format === 'markdown' ? markdownDescription(params.description) : null
+        if (parsed?.tasks.total && config.jiraApiVersion !== '3') {
+          throw new Error('Action Items nativos requieren API v3 (ADF); API v2 Server/Data Center no admite esta conversion. No se enviaron checks textuales ni ADF.')
+        }
         if (params.confirm === true) {
-          await client.updateDescription(params.issueKey, params.description)
+          if (parsed && config.jiraApiVersion === '3') await client.updateRawDescription(params.issueKey, parsed.adf)
+          else await client.updateDescription(params.issueKey, params.description)
           return { content: [{ type: 'text' as const, text: JSON.stringify({ success: true, issueKey: params.issueKey }) }] }
         }
         return { content: [{ type: 'text' as const, text: JSON.stringify({
           preview: true, issueKey: params.issueKey, description: params.description,
+          format: params.format ?? 'plain',
+          ...(parsed ? {
+            tasks: parsed.tasks,
+            ...(config.jiraApiVersion === '3' ? { adf: parsed.adf } : {}),
+            warning: 'Markdown limitado: tareas, encabezados ATX y listas planas; resto literal, incluidos enlaces e inline Markdown. API v2 conserva el texto exacto. Action Items: soporte Cloud empirico, no garantia de soporte en Server/Data Center.',
+          } : {}),
           message: 'Reemplaza la descripcion y su formato. Usa confirm: true para ejecutar.',
         }, null, 2) }] }
       } catch (err) {

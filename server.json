@@ -6,12 +6,12 @@
     "url": "https://github.com/cocaxcode/devflow-mcp",
     "source": "github"
   },
-  "version": "0.1.18",
+  "version": "0.1.19",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@cocaxcode/devflow-mcp",
-      "version": "0.1.18",
+      "version": "0.1.19",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"

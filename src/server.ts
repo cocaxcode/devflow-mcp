@@ -23,8 +23,11 @@ PROYECTOS:
 
 COMPORTAMIENTO:
 - df_checkout y df_branch bloquean si hay cambios sin commitear/pushear. Si pasa, avisa al usuario.
-- df_transition, df_branch y df_update_description requieren confirm:true para ejecutar.
+- df_transition, df_branch, df_update_description y df_edit_description requieren confirm:true para ejecutar.
+- Para preservar formato usa df_get_description y df_edit_description: inspecciona el preview y confirma con revision y confirmationToken del mismo preview.
 - df_update_description reemplaza toda la descripcion y su formato; solo permite issues asignados al usuario actual.
+- df_checklist_fields y df_get_checklist solo leen custom fields. df_update_checklist requiere preview y confirm:true con revision y confirmationToken exactos; nunca edita description.
+- Checklists: proveedor smart-checklist-dc y fieldId explicitos por llamada, solo opt-in si el administrador confirma Smart Checklist DC y su campo. No identificar plugin por nombre de campo ni por [] + espacio en el editor. No seleccionar automaticamente ni cambiar config del proyecto.
 - df_issue, df_find_branch y df_statuses solo leen datos, sin efectos secundarios.
 - El usuario puede configurar reglas (df_rule_create/list/toggle/update/delete) que bloquean o advierten sobre acciones. Consulta las reglas activas con df_rule_list cuando sea relevante.
 

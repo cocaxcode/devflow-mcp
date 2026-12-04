@@ -33,6 +33,34 @@ export class JiraClient {
 
   // ── Public API ──
 
+  async getChecklistFields(): Promise<Array<{ id: string; name: string; custom?: boolean; schema?: { type?: string; custom?: string } }>> {
+    return this.request('GET', '/rest/api/2/field')
+  }
+
+  async getChecklistRaw(issueKey: string, fieldId: string): Promise<string> {
+    if (!/^customfield_\d+$/.test(fieldId)) throw new Error('fieldId invalido')
+    const issue = await this.request<{ fields?: Record<string, unknown> }>('GET', `/rest/api/2/issue/${issueKey}?fields=${fieldId}`)
+    const raw = issue.fields?.[fieldId]
+    if (typeof raw !== 'string') throw new Error('El campo checklist debe ser string; ausente/null no se asume vacio')
+    return raw
+  }
+
+  async getAssignedChecklistRaw(issueKey: string, fieldId: string): Promise<string> {
+    if (!/^customfield_\d+$/.test(fieldId)) throw new Error('fieldId invalido')
+    const user = await this.request<JiraMyselfResponse>('GET', '/rest/api/2/myself')
+    const issue = await this.request<{ fields?: Record<string, unknown> & { assignee?: { name?: string } } }>('GET', `/rest/api/2/issue/${issueKey}?fields=${fieldId},assignee`)
+    const owner = issue.fields?.assignee?.name
+    if (typeof user.name !== 'string' || !user.name.trim() || typeof owner !== 'string' || !owner.trim() || owner !== user.name) throw new Error('Solo se puede editar un issue asignado al usuario actual con identidad verificable')
+    const raw = issue.fields?.[fieldId]
+    if (typeof raw !== 'string') throw new Error('El campo checklist debe ser string; ausente/null no se asume vacio')
+    return raw
+  }
+
+  async updateChecklistRaw(issueKey: string, fieldId: string, raw: string): Promise<void> {
+    if (!/^customfield_\d+$/.test(fieldId) || typeof raw !== 'string') throw new Error('Campo checklist invalido')
+    await this.request('PUT', `/rest/api/2/issue/${issueKey}`, { fields: { [fieldId]: raw } })
+  }
+
   async getServerInfo(): Promise<JiraServerInfo> {
     return this.request<JiraServerInfo>('GET', '/rest/api/2/serverInfo')
   }
@@ -80,6 +108,33 @@ export class JiraClient {
     return this.mapIssue(response)
   }
 
+  async getRawDescription(issueKey: string): Promise<unknown> {
+    const issue = await this.request<JiraIssueResponse>('GET', `/rest/api/${this.apiVersion}/issue/${issueKey}`)
+    if (!issue.fields || !Object.prototype.hasOwnProperty.call(issue.fields, 'description')) {
+      throw new Error('Jira no devolvio la descripcion; no se puede asumir que esta vacia')
+    }
+    return issue.fields.description
+  }
+
+  async getAssignedRawDescription(issueKey: string): Promise<unknown> {
+    const currentUser = await this.request<JiraMyselfResponse>('GET', `/rest/api/${this.apiVersion}/myself`)
+    const issue = await this.request<JiraIssueResponse>('GET', `/rest/api/${this.apiVersion}/issue/${issueKey}`)
+    const assignee = issue.fields?.assignee
+    const assigneeId = this.apiVersion === '3' ? assignee?.accountId : assignee?.name
+    const currentId = this.apiVersion === '3' ? currentUser.accountId : currentUser.name
+    if (typeof assigneeId !== 'string' || !assigneeId.trim() || typeof currentId !== 'string' || !currentId.trim() || assigneeId !== currentId) {
+      throw new Error('Solo se puede editar un issue asignado al usuario actual con identidad verificable')
+    }
+    if (!issue.fields || !Object.prototype.hasOwnProperty.call(issue.fields, 'description')) {
+      throw new Error('Jira no devolvio la descripcion; no se puede asumir que esta vacia')
+    }
+    return issue.fields.description
+  }
+
+  readableDescription(description: unknown): string | null {
+    return typeof description === 'string' ? description : this.extractDescription(description)
+  }
+
   async isAssignedToCurrentUser(issueKey: string): Promise<boolean> {
     const issue = await this.request<JiraIssueResponse>('GET', `/rest/api/${this.apiVersion}/issue/${issueKey}`)
     const currentUser = await this.request<JiraMyselfResponse>('GET', `/rest/api/${this.apiVersion}/myself`)
@@ -88,6 +143,10 @@ export class JiraClient {
     const currentId = this.apiVersion === '3' ? currentUser.accountId : currentUser.name
     return typeof assigneeId === 'string' && assigneeId.trim().length > 0 &&
       typeof currentId === 'string' && currentId.trim().length > 0 && assigneeId === currentId
+  }
+
+  async updateRawDescription(issueKey: string, description: unknown): Promise<void> {
+    await this.request('PUT', `/rest/api/${this.apiVersion}/issue/${issueKey}`, { fields: { description } })
   }
 
   async updateDescription(issueKey: string, description: string): Promise<void> {
@@ -311,14 +370,34 @@ export class JiraClient {
 
     const n = node as Record<string, unknown>
 
+    const attrs = n.attrs && typeof n.attrs === 'object' ? n.attrs as Record<string, unknown> : {}
+    if ((n.type === 'inlineCard' || n.type === 'blockCard') && typeof attrs.url === 'string') return attrs.url
     if (n.type === 'text' && typeof n.text === 'string') {
-      return n.text
+      const links = Array.isArray(n.marks) ? n.marks.filter((mark): mark is { type: string; attrs: { href: string } } =>
+        !!mark && typeof mark === 'object' && mark.type === 'link' && typeof mark.attrs?.href === 'string') : []
+      return n.text + links.filter(link => link.attrs.href !== n.text).map(link => ` (${link.attrs.href})`).join('')
     }
 
     if (n.type === 'hardBreak') return '\n'
 
     if (Array.isArray(n.content)) {
-      const inner = n.content.map((child: unknown) => this.extractAdfText(child)).join('')
+      if (n.type === 'bulletList' || n.type === 'orderedList') {
+        return n.content.map((child: unknown, index: number) => {
+          const start = typeof attrs.order === 'number' ? attrs.order : 1
+          const prefix = n.type === 'bulletList' ? '- ' : `${start + index}. `
+          return prefix + this.extractAdfText(child).trimEnd() + '\n'
+        }).join('')
+      }
+      const inner = n.content.map((child: unknown) => this.extractAdfText(child)).join(n.type === 'tableRow' ? ' | ' : '')
+      if (n.type === 'heading') {
+        const level = typeof attrs.level === 'number' ? Math.min(6, Math.max(1, attrs.level)) : 1
+        return `${'#'.repeat(level)} ${inner}\n`
+      }
+      if (n.type === 'taskItem') {
+        const attrs = n.attrs && typeof n.attrs === 'object' ? n.attrs as Record<string, unknown> : {}
+        return `${attrs.state === 'DONE' ? '[x]' : attrs.state === 'TODO' ? '[ ]' : '[?]'} ${inner}\n`
+      }
+      if (n.type === 'tableRow') return inner.replace(/\n+\s*\|\s*/g, ' | ').trimEnd() + '\n'
       // Separar bloques (paragraph, heading, etc.) con newlines
       const blockTypes = ['paragraph', 'heading', 'bulletList', 'orderedList', 'blockquote', 'codeBlock', 'listItem']
       if (blockTypes.includes(n.type as string)) {
