@@ -80,6 +80,28 @@ export class JiraClient {
     return this.mapIssue(response)
   }
 
+  async isAssignedToCurrentUser(issueKey: string): Promise<boolean> {
+    const issue = await this.request<JiraIssueResponse>('GET', `/rest/api/${this.apiVersion}/issue/${issueKey}`)
+    const currentUser = await this.request<JiraMyselfResponse>('GET', `/rest/api/${this.apiVersion}/myself`)
+    const assignee = issue.fields?.assignee
+    const assigneeId = this.apiVersion === '3' ? assignee?.accountId : assignee?.name
+    const currentId = this.apiVersion === '3' ? currentUser.accountId : currentUser.name
+    return typeof assigneeId === 'string' && assigneeId.trim().length > 0 &&
+      typeof currentId === 'string' && currentId.trim().length > 0 && assigneeId === currentId
+  }
+
+  async updateDescription(issueKey: string, description: string): Promise<void> {
+    const value = this.apiVersion === '3'
+      ? {
+          type: 'doc', version: 1,
+          content: description.split(/\r\n|\r|\n/).map((line) => ({
+            type: 'paragraph', content: line ? [{ type: 'text', text: line }] : [],
+          })),
+        }
+      : description
+    await this.request('PUT', `/rest/api/${this.apiVersion}/issue/${issueKey}`, { fields: { description: value } })
+  }
+
   async getTransitions(issueKey: string): Promise<JiraTransition[]> {
     const response = await this.request<JiraTransitionsResponse>(
       'GET',

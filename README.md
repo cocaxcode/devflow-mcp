@@ -4,7 +4,7 @@
   <h1 align="center">@cocaxcode/devflow-mcp</h1>
   <p align="center">
     <strong>Your Jira + GitHub/GitLab workflow, handled by your AI assistant.</strong><br/>
-    One MCP server. 32 tools. Say what you need, it gets done.
+    One MCP server. 33 tools. Say what you need, it gets done.
   </p>
 </p>
 
@@ -15,8 +15,8 @@
   <a href="https://www.npmjs.com/package/@cocaxcode/devflow-mcp">
     <img src="https://img.shields.io/npm/dm/@cocaxcode/devflow-mcp.svg?style=flat-square" alt="downloads" />
   </a>
-  <img src="https://img.shields.io/badge/tools-32-blueviolet?style=flat-square" alt="tools" />
-  <img src="https://img.shields.io/badge/tests-81-brightgreen?style=flat-square" alt="tests" />
+  <img src="https://img.shields.io/badge/tools-33-blueviolet?style=flat-square" alt="tools" />
+  <img src="https://img.shields.io/badge/tests-97-brightgreen?style=flat-square" alt="tests" />
   <img src="https://img.shields.io/badge/node-%3E%3D20-339933?style=flat-square&logo=node.js&logoColor=white" alt="node" />
   <a href="https://github.com/cocaxcode/devflow-mcp/blob/master/LICENSE">
     <img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="license" />
@@ -40,7 +40,7 @@
 
 ## Overview
 
-The most complete MCP server for developer workflow automation. 32 tools that connect Jira (Cloud + Server) with GitHub/GitLab (cloud + self-hosted) — so your AI assistant can manage issues, branches, PRs, and deployments without you ever opening a browser tab.
+The most complete MCP server for developer workflow automation. 33 tools that connect Jira (Cloud + Server) with GitHub/GitLab (cloud + self-hosted) — so your AI assistant can manage issues, branches, PRs, and deployments without you ever opening a browser tab.
 
 It auto-detects your Jira version and git provider, enforces configurable safety rules, and lets you define custom YAML flow playbooks for repeatable workflows. Projects are configured once and remembered — each with its own Jira instance, git provider, branch conventions, credentials, and directory scopes. The project that matches your current directory activates automatically (default), or you can switch to another for the session (active). **All credentials stay local in `~/.devflow-mcp/` — nothing is synced, nothing is tracked, nothing leaves your machine.**
 
@@ -277,7 +277,7 @@ This means you can work across multiple projects with different Jira instances a
 
 ## Tools
 
-32 tools organized in 5 categories.
+33 tools organized in 5 categories.
 
 ### Projects (5)
 
@@ -309,7 +309,7 @@ Auto-detects:
 ```
 </details>
 
-### Jira (6)
+### Jira (7)
 
 | Tool | Description | Confirmation |
 |------|-------------|:---:|
@@ -319,6 +319,22 @@ Auto-detects:
 | `df_transition` | Move issue to another status | Yes |
 | `df_assign` | Assign issue to current user | -- |
 | `df_comment` | Comment on an issue | Yes |
+| `df_update_description` | Replace the complete description of an issue assigned to the current user | Yes |
+
+`df_update_description` takes `issueKey`, `description` (the complete replacement text),
+and optional `confirm`. Without `confirm: true` it previews the replacement and makes
+no write. Ownership is checked independently of configurable rules, including again
+on the confirmed call: Cloud v3 compares nonempty `accountId` values, Server v2
+compares nonempty `name` values, and missing identities or unassigned issues are
+blocked. Display names are never used as identity.
+
+**This replaces the entire description and its existing formatting**, not just part
+of it. Cloud v3 sends plain text as ADF paragraphs (line endings become paragraph
+breaks, including blank lines); Server v2 sends the supplied string as-is, which Jira
+may interpret using its configured renderer. Formatting, links, and other rich content
+from the previous description are not preserved. Authorization is checked immediately
+before the write, but Jira does not provide an atomic assignee-and-edit operation here:
+a concurrent reassignment between the check and the update remains a race.
 
 ### Git (7)
 

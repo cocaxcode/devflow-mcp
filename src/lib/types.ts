@@ -209,6 +209,7 @@ export const VALID_TOOL_NAMES = [
   'df_transition',
   'df_assign',
   'df_comment',
+  'df_update_description',
   'df_branch',
   'df_find_branch',
   'df_checkout',

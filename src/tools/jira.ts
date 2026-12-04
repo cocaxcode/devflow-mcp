@@ -39,6 +39,35 @@ async function checkOwnIssueRule(
 }
 
 export function registerJiraTools(server: McpServer, storage: Storage): void {
+  server.tool(
+    'df_update_description',
+    'Reemplazar la descripcion completa de un issue asignado al usuario actual. Sin confirm devuelve preview.',
+    {
+      issueKey: z.string().describe('Clave del issue (ej: PROJ-123)'),
+      description: z.string().describe('Nueva descripcion completa en texto plano; reemplaza el formato anterior'),
+      confirm: z.boolean().optional().describe('true para reemplazar la descripcion'),
+    },
+    async (params) => {
+      try {
+        if (!isValidIssueKey(params.issueKey)) throw new Error('Formato de issue key invalido')
+        const config = await storage.resolveProject(process.cwd())
+        const client = new JiraClient(config)
+        if (!await client.isAssignedToCurrentUser(params.issueKey)) {
+          throw new Error('Solo se puede editar un issue asignado al usuario actual con identidad verificable')
+        }
+        if (params.confirm === true) {
+          await client.updateDescription(params.issueKey, params.description)
+          return { content: [{ type: 'text' as const, text: JSON.stringify({ success: true, issueKey: params.issueKey }) }] }
+        }
+        return { content: [{ type: 'text' as const, text: JSON.stringify({
+          preview: true, issueKey: params.issueKey, description: params.description,
+          message: 'Reemplaza la descripcion y su formato. Usa confirm: true para ejecutar.',
+        }, null, 2) }] }
+      } catch (err) {
+        return { isError: true, content: [{ type: 'text' as const, text: `Error: ${err instanceof Error ? err.message : String(err)}` }] }
+      }
+    },
+  )
   // ── df_issues ──
   server.tool(
     'df_issues',

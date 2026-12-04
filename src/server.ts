@@ -23,7 +23,8 @@ PROYECTOS:
 
 COMPORTAMIENTO:
 - df_checkout y df_branch bloquean si hay cambios sin commitear/pushear. Si pasa, avisa al usuario.
-- df_transition y df_branch requieren confirm:true.
+- df_transition, df_branch y df_update_description requieren confirm:true para ejecutar.
+- df_update_description reemplaza toda la descripcion y su formato; solo permite issues asignados al usuario actual.
 - df_issue, df_find_branch y df_statuses solo leen datos, sin efectos secundarios.
 - El usuario puede configurar reglas (df_rule_create/list/toggle/update/delete) que bloquean o advierten sobre acciones. Consulta las reglas activas con df_rule_list cuando sea relevante.
 
