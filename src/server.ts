@@ -1,5 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { Storage } from './lib/storage.js'
+import { registerAttachmentTools } from './tools/attachments.js'
 import { registerProjectTools } from './tools/project.js'
 import { registerJiraTools } from './tools/jira.js'
 import { registerGitTools } from './tools/git.js'
@@ -28,6 +29,9 @@ COMPORTAMIENTO:
 - df_update_description reemplaza toda la descripcion y su formato; solo permite issues asignados al usuario actual.
 - df_checklist_fields y df_get_checklist solo leen custom fields. df_update_checklist requiere preview y confirm:true con revision y confirmationToken exactos; nunca edita description.
 - Checklists: proveedor smart-checklist-dc y fieldId explicitos por llamada, solo opt-in si el administrador confirma Smart Checklist DC y su campo. No identificar plugin por nombre de campo ni por [] + espacio en el editor. No seleccionar automaticamente ni cambiar config del proyecto.
+- Adjuntos: df_attachments y df_read_attachment son lectura sin requisito de ownership. Las imagenes raster se entregan como imagen MCP real; TXT/CSV/JSON UTF-8 como texto y archivo, PDF/DOCX/otros solo archivo local, sin OCR ni parser.
+- df_upload_attachments solo acepta paths absolutos explicitos del usuario; nunca buscar/inferir archivos ni subir credenciales. Preview no lee contenido. Subidas y df_comment_attachments requieren ticket propio, preview y confirmationToken vigente de un solo uso; confirma exactamente la seleccion del usuario.
+- Para subir y comentar: primero upload verificado, luego preview/confirm de comentario con los IDs existentes. Si falla comentario o verificacion no repetir subidas; informar parciales y releer Jira. Cloud usa enlaces ADF, Server wiki links; no inventar nodos media.
 - df_issue, df_find_branch y df_statuses solo leen datos, sin efectos secundarios.
 - El usuario puede configurar reglas (df_rule_create/list/toggle/update/delete) que bloquean o advierten sobre acciones. Consulta las reglas activas con df_rule_list cuando sea relevante.
 
@@ -47,6 +51,7 @@ export function createServer(storageDir?: string): McpServer {
 
   const storage = new Storage(storageDir)
 
+  registerAttachmentTools(server, storage)
   registerProjectTools(server, storage)
   registerJiraTools(server, storage)
   registerGitTools(server, storage)

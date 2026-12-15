@@ -277,7 +277,7 @@ This means you can work across multiple projects with different Jira instances a
 
 ## Tools
 
-33 tools organized in 5 categories.
+42 tools organized in 5 categories.
 
 ### Projects (5)
 
@@ -309,7 +309,13 @@ Auto-detects:
 ```
 </details>
 
-### Jira (9)
+### Jira
+
+Attachment capabilities are documented separately in [Jira attachments](docs/jira-attachments.md):
+Cloud uses API 3 / ADF links or explicit native embedded PNG/file nodes; Server/DC uses
+API 2 / wiki links or embedded image/document references. Embedded live rendering is
+not yet verified; unsupported image formats fail explicitly. Image reads return
+actual MCP image content; PDF/Office documents are file-only (no OCR/parser).
 
 | Tool | Description | Confirmation |
 |------|-------------|:---:|
@@ -318,6 +324,10 @@ Auto-detects:
 | `df_statuses` | Available transitions for an issue | -- |
 | `df_transition` | Move issue to another status | Yes |
 | `df_assign` | Assign issue to current user | -- |
+| `df_attachments` | List verified ticket attachment metadata; read-only | -- |
+| `df_read_attachment` | Read by ticket attachment ID: MCP raster image, UTF-8 TXT/CSV/JSON text, or private local file | -- |
+| `df_upload_attachments` | Upload explicit user-selected paths to own ticket; bound one-use metadata preview | Preview + token |
+| `df_comment_attachments` | Reference same-ticket attachments: explicit links/embedded presentation (Cloud PNG + file cards; Server wiki image/document references); own ticket | Preview + token |
 | `df_comment` | Comment on an issue | Yes |
 | `df_update_description` | Replace the complete description of an issue assigned to the current user | Yes |
 | `df_get_description` | Read the original description and a lossy readable view | -- |

@@ -1,3 +1,4 @@
+export const DOWNLOAD_LIMIT = 100 * 1024 * 1024
 import type { ProjectConfig, JiraIssue, JiraTransition } from '../types.js'
 import type {
   JiraServerInfo,
@@ -29,6 +30,103 @@ export class JiraClient {
       return `Basic ${encoded}`
     }
     return `Bearer ${config.jiraAuth.pat}`
+  }
+
+  async getAttachments(issueKey: string): Promise<Array<{ id: string; filename: string; size: number; mimeType: string; content: string }>> {
+    if (!/^[A-Z][A-Z0-9_]+-\d+$/.test(issueKey)) throw new Error('Issue key invalido')
+    const issue = await this.request<{ key: string; fields?: { attachment?: Array<{ id: string; filename: string; size: number; mimeType: string; content: string }> } }>('GET', `/rest/api/${this.apiVersion}/issue/${issueKey}?fields=attachment`)
+    if (issue.key !== issueKey || !Array.isArray(issue.fields?.attachment)) throw new Error('No se pudo verificar el ticket y sus adjuntos')
+    return issue.fields.attachment.map(a => {
+      const id: unknown = a.id
+      if (!((typeof id === 'string' && /^\d+$/.test(id)) || (typeof id === 'number' && Number.isSafeInteger(id) && id >= 0)) || typeof a.filename !== 'string' || !a.filename.trim() || a.filename.length > 255 || typeof a.content !== 'string' || !Number.isSafeInteger(a.size) || a.size < 0 || typeof a.mimeType !== 'string') throw new Error('Metadatos de adjunto invalidos')
+      return { id: String(id), filename: a.filename, size: a.size, mimeType: a.mimeType, content: a.content }
+    })
+  }
+
+  async downloadAttachment(issueKey: string, attachmentId: string): Promise<{ attachment: Awaited<ReturnType<JiraClient['getAttachments']>>[number]; bytes: Buffer }> {
+    if (!/^\d+$/.test(attachmentId)) throw new Error('ID invalido')
+    const attachment = (await this.getAttachments(issueKey)).find(a => a.id === attachmentId)
+    if (!attachment) throw new Error('Adjunto no pertenece al ticket')
+    const limit = DOWNLOAD_LIMIT
+    if (attachment.size > limit) throw new Error('Adjunto excede limite 100 MiB')
+    const base = new URL(this.baseUrl)
+    let url = new URL(this.attachmentUrl(attachment))
+    const signal = AbortSignal.timeout(180_000)
+    for (let hop = 0; hop <= 3; hop++) {
+      const sameOrigin = url.origin === base.origin
+      if (url.protocol !== 'https:' || url.username || url.password || (!sameOrigin && (this.apiVersion !== '3' || !['api.media.atlassian.com', 'attachment-cdn.atlassian.com'].includes(url.hostname) || (url.port && url.port !== '443')))) throw new Error('Redireccion de adjunto no permitida')
+      const res = await fetch(url.href, { headers: sameOrigin ? { Authorization: this.authHeader } : {}, redirect: 'manual', signal })
+      if ([301,302,303,307,308].includes(res.status)) {
+        const location = res.headers.get('location'); await res.body?.cancel()
+        if (!location) throw new Error('Redireccion sin destino')
+        url = new URL(location, url); continue
+      }
+      if (!res.ok) { await res.body?.cancel(); throw new Error(`Descarga Jira HTTP ${res.status}`) }
+      if (Number(res.headers.get('content-length')) > limit) { await res.body?.cancel(); throw new Error('Descarga excede limite 100 MiB') }
+      const reader = res.body?.getReader()
+      if (!reader) throw new Error('Descarga sin contenido')
+      const chunks: Uint8Array[] = []; let size = 0
+      try {
+        while (true) { const {value, done} = await reader.read(); if (done) break; size += value.byteLength; if (size > limit) throw new Error('Descarga excede limite 100 MiB'); chunks.push(value) }
+      } catch (err) { await reader.cancel().catch(() => {}); throw err } finally { reader.releaseLock() }
+      if (size !== attachment.size) throw new Error('Tamano descargado no coincide con metadatos')
+      return { attachment, bytes: Buffer.concat(chunks) }
+    }
+    throw new Error('Demasiadas redirecciones')
+  }
+
+  /** Resolve the Media Services UUID from Jira's authenticated redirect, never from numeric attachment IDs.
+   * The redirect shape is an integration assumption, not a guaranteed public Media API contract.
+   * Do not follow the signed URL or expose its query tokens.
+   */
+  async attachmentMediaId(issueKey: string, attachmentId: string): Promise<string> {
+    if (this.apiVersion !== '3' || !/^\d+$/.test(attachmentId)) throw new Error('Media requiere Cloud e ID valido')
+    if (!(await this.getAttachments(issueKey)).some(a => a.id === attachmentId)) throw new Error('Adjunto no pertenece al ticket')
+    let res: Response
+    try {
+      res = await fetch(`${this.baseUrl}/rest/api/3/attachment/content/${attachmentId}?redirect=true`, {
+        headers: { Authorization: this.authHeader }, redirect: 'manual', signal: AbortSignal.timeout(180_000),
+      })
+    } catch { throw new Error('No se pudo resolver media UUID; sin fallback a links') }
+    const location = res.headers.get('location')
+    await res.body?.cancel()
+    if (![301,302,303,307,308].includes(res.status) || !location) throw new Error('Media UUID no disponible en redirect autenticado; sin fallback a links')
+    let url: URL
+    try { url = new URL(location) } catch { throw new Error('Redirect media invalido') }
+    const match = /^\/file\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(?:binary|image)$/i.exec(url.pathname)
+    if (url.protocol !== 'https:' || url.hostname !== 'api.media.atlassian.com' || url.port || url.username || url.password || !match) throw new Error('Redirect media no soportado; sin fallback a links')
+    return match[1]
+  }
+
+  async uploadAttachment(issueKey: string, filename: string, mimeType: string, bytes: Uint8Array): Promise<Array<{id:string}>> {
+    if (!/^[A-Z][A-Z0-9_]+-\d+$/.test(issueKey)) throw new Error('Issue key invalido')
+    const form = new FormData()
+    form.append('file', new Blob([new Uint8Array(bytes)], {type:mimeType}), filename)
+    const response = await this.request<Array<{id: unknown}>>('POST', `/rest/api/${this.apiVersion}/issue/${issueKey}/attachments`, form)
+    if (!Array.isArray(response)) throw new Error('POST enviado sin metadatos verificables')
+    return response.map(a => {
+      if (!a || !((typeof a.id === 'string' && /^\d+$/.test(a.id)) || (typeof a.id === 'number' && Number.isSafeInteger(a.id) && a.id >= 0))) throw new Error('POST enviado sin ID verificable')
+      return {id:String(a.id)}
+    })
+  }
+
+  attachmentUrl(attachment: {id:string;content:string}): string {
+    const base = new URL(this.baseUrl)
+    const url = new URL(attachment.content)
+    const prefix = base.pathname.replace(/\/$/, '')
+    const allowedPath = url.pathname.startsWith(`${prefix}/secure/attachment/${attachment.id}/`) || url.pathname === `${prefix}/rest/api/${this.apiVersion}/attachment/content/${attachment.id}` || (this.apiVersion === '3' && prefix === '' && url.pathname === `/jira/rest/api/3/attachment/content/${attachment.id}`)
+    if (!/^\d+$/.test(attachment.id) || url.protocol !== 'https:' || url.username || url.password || url.origin !== base.origin || !allowedPath || /[\[\]|\r\n]/.test(url.href)) throw new Error('URL de adjunto fuera del endpoint Jira verificado')
+    return url.href
+  }
+
+  async addAttachmentComment(issueKey:string, body:unknown):Promise<{id:string}> {
+    if (!/^[A-Z][A-Z0-9_]+-\d+$/.test(issueKey)) throw new Error('Issue key invalido')
+    return this.request('POST', `/rest/api/${this.apiVersion}/issue/${issueKey}/comment`, {body})
+  }
+
+  async getAttachmentComment(issueKey:string, commentId:string):Promise<{id:string;body:unknown}> {
+    if (!/^[A-Z][A-Z0-9_]+-\d+$/.test(issueKey) || !/^\d+$/.test(commentId)) throw new Error('ID invalido')
+    return this.request('GET', `/rest/api/${this.apiVersion}/issue/${issueKey}/comment/${commentId}`)
   }
 
   // ── Public API ──
@@ -269,10 +367,14 @@ export class JiraClient {
     const init: RequestInit = {
       method,
       headers,
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(180_000),
+      redirect: 'error',
     }
 
-    if (body) {
+    if (body instanceof FormData) {
+      headers['X-Atlassian-Token'] = 'no-check'
+      init.body = body
+    } else if (body) {
       headers['Content-Type'] = 'application/json'
       init.body = JSON.stringify(body)
     }
