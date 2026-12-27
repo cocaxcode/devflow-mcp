@@ -2,20 +2,34 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import type { Storage } from '../lib/storage.js'
 import type { Rule } from '../lib/types.js'
+import { BUILTIN_RULES, validateRuleMatch } from '../lib/rules.js'
+
+const matchSchema = z.object({
+  tools: z.array(z.string()).optional().describe('Tools a los que aplica (ej: ["df_push", "df_branch"])'),
+  branch: z.string().optional().describe('Regex sobre la rama implicada (ej: "^(?!(feat|fix|chore)/)" para exigir prefijo)'),
+  targetStatus: z.string().optional().describe('Regex (sin mayusculas/minusculas) sobre el estado destino de Jira'),
+}).optional().describe('Condicion que hace la regla ejecutable por el servidor. Sin match la regla es solo una guia para la IA.')
+
+function enforcement(rule: Rule): 'builtin' | 'enforced' | 'advisory' {
+  if ((BUILTIN_RULES as readonly string[]).includes(rule.name)) return 'builtin'
+  return rule.match ? 'enforced' : 'advisory'
+}
 
 export function registerRuleTools(server: McpServer, storage: Storage): void {
   // ── df_rule_create ──
   server.tool(
     'df_rule_create',
-    'Crear una regla configurable. Las reglas pueden bloquear o advertir sobre acciones.',
+    'Crear una regla configurable que bloquea (block) o avisa (warn). Con match {tools, branch, targetStatus} el servidor la aplica; sin match es solo una guia para la IA.',
     {
       name: z.string().describe('Nombre de la regla (ej: no-merge-to-main)'),
       description: z.string().describe('Descripcion de lo que hace la regla'),
       scope: z.enum(['git', 'jira', 'all']).describe('Ambito: git, jira, o all'),
       action: z.enum(['block', 'warn']).describe('Accion: block (bloquea) o warn (solo avisa)'),
+      match: matchSchema,
     },
     async (params) => {
       try {
+        validateRuleMatch(params.match)
         const existing = await storage.getRule(params.name)
         if (existing) {
           return {
@@ -34,6 +48,7 @@ export function registerRuleTools(server: McpServer, storage: Storage): void {
           enabled: true,
           scope: params.scope,
           action: params.action,
+          ...(params.match ? { match: params.match } : {}),
           createdAt: now,
           updatedAt: now,
         }
@@ -43,7 +58,7 @@ export function registerRuleTools(server: McpServer, storage: Storage): void {
         return {
           content: [{
             type: 'text' as const,
-            text: JSON.stringify({ message: `Regla '${params.name}' creada y activada`, rule }, null, 2),
+            text: JSON.stringify({ message: `Regla '${params.name}' creada y activada`, enforcement: enforcement(rule), rule }, null, 2),
           }],
         }
       } catch (err) {
@@ -76,6 +91,8 @@ export function registerRuleTools(server: McpServer, storage: Storage): void {
           enabled: r.enabled,
           scope: r.scope,
           action: r.action,
+          enforcement: enforcement(r),
+          ...(r.match ? { match: r.match } : {}),
         }))
 
         return {
@@ -128,6 +145,8 @@ export function registerRuleTools(server: McpServer, storage: Storage): void {
       description: z.string().optional().describe('Nueva descripcion'),
       scope: z.enum(['git', 'jira', 'all']).optional().describe('Nuevo ambito'),
       action: z.enum(['block', 'warn']).optional().describe('Nueva accion'),
+      match: matchSchema,
+      clearMatch: z.boolean().optional().describe('true para quitar el match (la regla vuelve a ser solo guia)'),
     },
     async (params) => {
       try {
@@ -142,6 +161,11 @@ export function registerRuleTools(server: McpServer, storage: Storage): void {
         if (params.description) rule.description = params.description
         if (params.scope) rule.scope = params.scope
         if (params.action) rule.action = params.action
+        if (params.match) {
+          validateRuleMatch(params.match)
+          rule.match = params.match
+        }
+        if (params.clearMatch) delete rule.match
         rule.updatedAt = new Date().toISOString()
 
         await storage.saveRule(rule)
@@ -277,9 +301,11 @@ export function registerRuleTools(server: McpServer, storage: Storage): void {
       description: z.string().describe('Descripcion de la regla'),
       scope: z.enum(['git', 'jira', 'all']).describe('Ambito'),
       action: z.enum(['block', 'warn']).describe('Accion'),
+      match: matchSchema,
     },
     async (params) => {
       try {
+        validateRuleMatch(params.match)
         const config = await storage.resolveProject(process.cwd())
 
         if (!config.projectRules) config.projectRules = []
@@ -299,6 +325,7 @@ export function registerRuleTools(server: McpServer, storage: Storage): void {
           enabled: true,
           scope: params.scope,
           action: params.action,
+          ...(params.match ? { match: params.match } : {}),
           createdAt: now,
           updatedAt: now,
         }

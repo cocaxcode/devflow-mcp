@@ -1,16 +1,41 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import type { Storage } from '../lib/storage.js'
+import { projectCwd, type Storage } from '../lib/storage.js'
 import { gitExec, gitExecRaw, getWorkingDirStatus, getCurrentBranch, getCommitsToPush } from '../lib/git-exec.js'
 import { createGitProviderClient } from '../lib/git/factory.js'
+import { BRANCH_TYPES, DEFAULT_BRANCH_TEMPLATE, buildBranchName, issueKeyFromBranch, projectRemote } from '../lib/branch.js'
+import { applyRule, blockedResult, evaluateCustomRules, type RuleContext, type RuleOutcome } from '../lib/rules.js'
+import type { ProjectConfig } from '../lib/types.js'
+
+/**
+ * Evaluates built-in violations (rule name + whether it is violated + message) and custom declarative rules.
+ * Built-ins honour their action: block stops the tool, warn only adds a warning.
+ */
+async function checkGitRules(
+  storage: Storage,
+  config: ProjectConfig,
+  ctx: RuleContext,
+  builtins: Array<{ name: string; violated: boolean; message: string }> = [],
+): Promise<RuleOutcome> {
+  const outcome = await evaluateCustomRules(storage, config.name, 'git', ctx)
+  if (builtins.some((b) => b.violated)) {
+    const rules = await storage.getActiveRules('git', config.name)
+    for (const b of builtins) {
+      const rule = rules.find((r) => r.name === b.name)
+      if (rule && b.violated) applyRule(outcome, rule, b.message)
+    }
+  }
+  return outcome
+}
+
+function withWarnings<T extends object>(data: T, outcome: RuleOutcome): T & { warnings?: string[] } {
+  return outcome.warnings.length ? { ...data, warnings: outcome.warnings } : data
+}
 
 /** Resuelve el directorio de trabajo del proyecto */
 function getProjectCwd(config: { paths: string[] }): string {
-  return config.paths[0] ?? process.cwd()
+  return projectCwd(config, process.cwd())
 }
-
-/** Remote used for fetch/pull/push. Branches never get upstream tracking configured. */
-const DEFAULT_REMOTE = 'origin'
 
 async function hasRemote(name: string, cwd: string): Promise<boolean> {
   return (await gitExec(['remote'], cwd)).split('\n').includes(name)
@@ -66,17 +91,23 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
   // ── df_branch ──
   server.tool(
     'df_branch',
-    'Crear una nueva branch desde la rama base (actualizada desde el remote) con formato feat/PROJ-123-desc o fix/PROJ-123-desc, sin upstream/tracking. Requiere confirm: true. Verifica que no haya cambios sin commitear ni commits sin subir.',
+    'Crear una nueva branch desde la rama base (actualizada desde el remote) con la plantilla del proyecto (por defecto {type}/{key}-{desc}, ej: feat/PROJ-123-add-login), sin upstream/tracking. Requiere confirm: true. Verifica que no haya cambios sin commitear ni commits sin subir.',
     {
       issueKey: z.string().describe('Clave del issue de Jira (ej: PROJ-123)'),
-      type: z.enum(['feat', 'fix']).describe('Tipo de branch: feat o fix'),
-      description: z.string().describe('Descripcion corta en kebab-case (ej: add-login)'),
+      type: z.enum(BRANCH_TYPES).describe('Tipo de branch: feat, fix, chore, refactor, hotfix, docs, test o perf'),
+      description: z.string().describe('Descripcion corta; se normaliza a kebab-case (ej: "Add login" -> add-login)'),
       confirm: z.boolean().optional().describe('true para crear la branch'),
     },
     async (params) => {
       try {
         const config = await storage.resolveProject(process.cwd())
         const cwd = getProjectCwd(config)
+        const remote = projectRemote(config)
+        const branchName = buildBranchName(config.branchTemplate ?? DEFAULT_BRANCH_TEMPLATE, {
+          type: params.type,
+          key: params.issueKey,
+          desc: params.description,
+        })
 
         // Guard: verificar working directory limpio
         const status = await getWorkingDirStatus(cwd)
@@ -90,12 +121,13 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
           }
         }
 
-        const branchName = `${params.type}/${params.issueKey}-${params.description}`
-        await validateBranchRef(branchName, cwd)
+        await validateBranchRef(`refs/heads/${branchName}`, cwd)
+        const outcome = await checkGitRules(storage, config, { tool: 'df_branch', branch: branchName })
+        if (outcome.blocked) return blockedResult(outcome.blocked)
         const baseBranch = await validateBranchRef(config.baseBranch, cwd)
-        const useRemote = await hasRemote(DEFAULT_REMOTE, cwd)
-        const startPoint = useRemote ? `refs/remotes/${DEFAULT_REMOTE}/${baseBranch}` : `refs/heads/${baseBranch}`
-        const fetchArgs = ['fetch', '--no-tags', '--', DEFAULT_REMOTE, `+refs/heads/${baseBranch}:${startPoint}`]
+        const useRemote = await hasRemote(remote, cwd)
+        const startPoint = useRemote ? `refs/remotes/${remote}/${baseBranch}` : `refs/heads/${baseBranch}`
+        const fetchArgs = ['fetch', '--no-tags', '--', remote, `+refs/heads/${baseBranch}:${startPoint}`]
         const switchArgs = ['switch', '--no-track', '-c', branchName, startPoint]
 
         // Sin confirm → preview
@@ -103,7 +135,7 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
           return {
             content: [{
               type: 'text' as const,
-              text: JSON.stringify({
+              text: JSON.stringify(withWarnings({
                 preview: true,
                 branch: branchName,
                 baseBranch: config.baseBranch,
@@ -113,7 +145,7 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
                   `git ${switchArgs.join(' ')}`,
                 ],
                 message: 'Usa confirm: true para crear la branch.',
-              }, null, 2),
+              }, outcome), null, 2),
             }],
           }
         }
@@ -136,13 +168,13 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
         return {
           content: [{
             type: 'text' as const,
-            text: JSON.stringify({
+            text: JSON.stringify(withWarnings({
               success: true,
               branch: branchName,
               baseBranch: config.baseBranch,
               from: startPoint,
               upstream: false,
-            }, null, 2),
+            }, outcome), null, 2),
           }],
         }
       } catch (err) {
@@ -166,10 +198,18 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
         const config = await storage.resolveProject(process.cwd())
         const cwd = getProjectCwd(config)
         // Buscar en ramas locales y remotas
-        const allBranches = await gitExec(['branch', '-a', '--list', `*${params.issueKey}*`], cwd)
+        if (!/^[A-Z][A-Z0-9_]+-\d+$/.test(params.issueKey)) throw new Error('Formato de issue key invalido. Formato esperado: PROJ-123')
+        const remotes = (await gitExec(['remote'], cwd)).split('\n').filter(Boolean).sort((a, b) => b.length - a.length)
+        const allBranches = await gitExec(['branch', '-a', '--format=%(refname)', '--list', `*${params.issueKey}*`], cwd)
         const branches = allBranches
           .split('\n')
-          .map((b) => b.trim().replace(/^\* /, '').replace(/^remotes\/origin\//, ''))
+          .map((ref) => {
+            if (ref.startsWith('refs/heads/')) return ref.slice('refs/heads/'.length)
+            const remoteBranch = ref.replace(/^refs\/remotes\//, '')
+            const remote = remotes.find((name) => remoteBranch.startsWith(`${name}/`))
+            return remote ? remoteBranch.slice(remote.length + 1) : remoteBranch
+          })
+          .filter((b) => b && b !== 'HEAD')
           .filter(Boolean)
           // Eliminar duplicados (local y remote pueden tener la misma)
           .filter((b, i, arr) => arr.indexOf(b) === i)
@@ -272,14 +312,23 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
   // ── df_pull ──
   server.tool(
     'df_pull',
-    'Hacer pull de la rama actual desde el remote.',
+    'Hacer pull (solo fast-forward) de la rama del mismo nombre en el remote del proyecto. Nunca crea commits de merge; si las ramas divergen, avisa.',
     {},
     async () => {
       try {
         const config = await storage.resolveProject(process.cwd())
         const cwd = getProjectCwd(config)
         const branch = await getCurrentBranch(cwd)
-        const output = await gitExec(['pull', '--no-tags', '--', DEFAULT_REMOTE, `refs/heads/${await validateBranchRef(`refs/heads/${branch}`, cwd)}`], cwd)
+        if (!branch) throw new Error('No hay rama actual (HEAD desacoplado)')
+        const remote = projectRemote(config)
+        const result = await gitExecRaw(['pull', '--ff-only', '--no-tags', '--', remote, `refs/heads/${await validateBranchRef(`refs/heads/${branch}`, cwd)}`], cwd)
+        if (result.code !== 0) {
+          const diverged = /not possible to fast-forward|diverg/i.test(result.stderr)
+          throw new Error(diverged
+            ? `La rama local y ${remote}/${branch} han divergido. Decide tu si hacer rebase o merge; df_pull solo hace fast-forward.`
+            : result.stderr || 'git pull fallo')
+        }
+        const output = result.stdout
 
         return {
           content: [{
@@ -315,44 +364,26 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
         const source = await resolveMergeRef(params.branch, cwd)
         const currentBranch = await getCurrentBranch(cwd)
 
-        // Verificar regla no-merge-to-base
-        const rules = await storage.getActiveRules('git', config.name)
-        const noMergeRule = rules.find((r) => r.name === 'no-merge-to-base')
-        if (noMergeRule && currentBranch === await validateBranchRef(config.baseBranch, cwd)) {
-          return {
-            isError: true,
-            content: [{
-              type: 'text' as const,
-              text: `Bloqueado por regla '${noMergeRule.name}': No se puede mergear directamente a '${config.baseBranch}'. Usa un PR/MR.`,
-            }],
-          }
-        }
-
-        // Verificar regla no-merge-from-dev
+        // Reglas: no-merge-to-base, no-merge-from-dev y reglas declarativas
         const devBranches = ['int', 'integration', 'dev', 'develop', 'development']
-        const noMergeFromDevRule = rules.find((r) => r.name === 'no-merge-from-dev')
-        if (noMergeFromDevRule && devBranches.includes(source.branch)) {
-          return {
-            isError: true,
-            content: [{
-              type: 'text' as const,
-              text: `Bloqueado por regla '${noMergeFromDevRule.name}': No se puede mergear '${params.branch}' hacia '${currentBranch}'. Las ramas de desarrollo solo reciben merges, no se sacan de ellas.`,
-            }],
-          }
-        }
+        const outcome = await checkGitRules(storage, config, { tool: 'df_merge', branch: source.branch }, [
+          { name: 'no-merge-to-base', violated: currentBranch === await validateBranchRef(config.baseBranch, cwd), message: `No se puede mergear directamente a '${config.baseBranch}'. Usa un PR/MR.` },
+          { name: 'no-merge-from-dev', violated: devBranches.includes(source.branch), message: `No se puede mergear '${params.branch}' hacia '${currentBranch}'. Las ramas de desarrollo solo reciben merges, no se sacan de ellas.` },
+        ])
+        if (outcome.blocked) return blockedResult(outcome.blocked)
 
         // Sin confirm → preview
         if (!params.confirm) {
           return {
             content: [{
               type: 'text' as const,
-              text: JSON.stringify({
+              text: JSON.stringify(withWarnings({
                 preview: true,
                 action: `git merge ${params.branch}`,
                 into: currentBranch,
                 from: params.branch,
                 message: 'Usa confirm: true para ejecutar el merge.',
-              }, null, 2),
+              }, outcome), null, 2),
             }],
           }
         }
@@ -365,12 +396,12 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
           return {
             content: [{
               type: 'text' as const,
-              text: JSON.stringify({
+              text: JSON.stringify(withWarnings({
                 success: true,
                 into: currentBranch,
                 from: params.branch,
                 output: result.stdout || 'Merge completado.',
-              }, null, 2),
+              }, outcome), null, 2),
             }],
           }
         }
@@ -417,7 +448,7 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
   // ── df_push ──
   server.tool(
     'df_push',
-    'Hacer push de la rama actual a la rama del mismo nombre en origin, sin configurar upstream. Requiere confirm: true para ejecutar. Sin confirm devuelve preview.',
+    'Hacer push de la rama actual a la rama del mismo nombre en el remote del proyecto (origin por defecto), sin configurar upstream. Requiere confirm: true para ejecutar. Sin confirm devuelve preview.',
     {
       confirm: z.boolean().optional().describe('true para ejecutar el push'),
     },
@@ -429,7 +460,7 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
 
         const status = await getWorkingDirStatus(cwd)
         // Upstream config (branch.<name>.remote/merge) is ignored on purpose: always same-name branch on origin.
-        const remote = DEFAULT_REMOTE
+        const remote = projectRemote(config)
         if (!branch) throw new Error('No hay rama actual (HEAD desacoplado)')
         if (!await hasRemote(remote, cwd)) throw new Error(`No existe el remote '${remote}'`)
         const destination = `refs/heads/${branch}`
@@ -437,19 +468,12 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
           throw new Error('Destino de push invalido')
         }
 
-        // Verificar regla no-merge-to-base
-        const rules = await storage.getActiveRules('git', config.name)
-        const noMergeRule = rules.find((r) => r.name === 'no-merge-to-base')
+        // Reglas: no-merge-to-base y reglas declarativas
         const baseBranch = await validateBranchRef(config.baseBranch, cwd)
-        if (noMergeRule && (branch === baseBranch || destination === `refs/heads/${baseBranch}`)) {
-          return {
-            isError: true,
-            content: [{
-              type: 'text' as const,
-              text: `Bloqueado por regla '${noMergeRule.name}': No se puede pushear directamente a '${config.baseBranch}'. Usa una branch y crea un PR/MR.`,
-            }],
-          }
-        }
+        const outcome = await checkGitRules(storage, config, { tool: 'df_push', branch }, [
+          { name: 'no-merge-to-base', violated: branch === baseBranch || destination === `refs/heads/${baseBranch}`, message: `No se puede pushear directamente a '${config.baseBranch}'. Usa una branch y crea un PR/MR.` },
+        ])
+        if (outcome.blocked) return blockedResult(outcome.blocked)
 
         // Verificar que hay algo que pushear
         if (status.uncommittedFiles.length > 0) {
@@ -481,14 +505,14 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
           return {
             content: [{
               type: 'text' as const,
-              text: JSON.stringify({
+              text: JSON.stringify(withWarnings({
                 preview: true,
                 branch,
                 commits,
                 upstream: false,
                 action: `git push --no-follow-tags --recurse-submodules=no ${remote} refs/heads/${branch}:${destination}`,
                 message: 'Usa confirm: true para ejecutar el push.',
-              }, null, 2),
+              }, outcome), null, 2),
             }],
           }
         }
@@ -499,12 +523,12 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
         return {
           content: [{
             type: 'text' as const,
-            text: JSON.stringify({
+            text: JSON.stringify(withWarnings({
               success: true,
               branch,
               pushedCommits: commits.length,
               output: output || 'Push completado.',
-            }, null, 2),
+            }, outcome), null, 2),
           }],
         }
       } catch (err) {
@@ -519,27 +543,52 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
   // ── df_pr ──
   server.tool(
     'df_pr',
-    'Crear un Pull Request (GitHub) o Merge Request (GitLab) para la rama actual.',
+    'Crear un Pull Request (GitHub) o Merge Request (GitLab) para la rama actual. Sin confirm devuelve preview. Antepone la clave del issue (detectada de la rama) al titulo si falta. Exige que la rama este subida.',
     {
       title: z.string().describe('Titulo del PR/MR'),
       body: z.string().optional().describe('Descripcion del PR/MR'),
+      base: z.string().optional().describe('Rama destino (por defecto la rama base del proyecto)'),
+      draft: z.boolean().optional().describe('Crear como borrador'),
+      reviewers: z.array(z.string()).optional().describe('Usuarios revisores (login de GitHub / username de GitLab)'),
+      labels: z.array(z.string()).optional().describe('Etiquetas'),
+      confirm: z.boolean().optional().describe('true para crear el PR/MR'),
     },
     async (params) => {
       try {
         const config = await storage.resolveProject(process.cwd())
         const cwd = getProjectCwd(config)
         const currentBranch = await getCurrentBranch(cwd)
+        if (!currentBranch) throw new Error('No hay rama actual (HEAD desacoplado)')
+        const remote = projectRemote(config)
+        const target = await validateBranchRef(`refs/heads/${params.base ?? config.baseBranch}`, cwd)
 
-        // Validar que no estemos en la rama base
-        if (currentBranch === await validateBranchRef(config.baseBranch, cwd)) {
+        // Validar que no estemos en la rama base / destino
+        if (currentBranch === await validateBranchRef(config.baseBranch, cwd) || currentBranch === target) {
           return {
             isError: true,
             content: [{
               type: 'text' as const,
-              text: `Error: No se puede crear un PR/MR desde la rama base '${config.baseBranch}'.`,
+              text: `Error: No se puede crear un PR/MR desde '${currentBranch}' hacia '${target}'.`,
             }],
           }
         }
+
+        const pending = await getCommitsToPush(remote, currentBranch, cwd)
+        if (pending.length > 0) {
+          return {
+            isError: true,
+            content: [{
+              type: 'text' as const,
+              text: `Error: La rama tiene commits sin subir a ${remote}. Usa df_push antes de crear el PR/MR.\n\n${pending.join('\n')}`,
+            }],
+          }
+        }
+
+        const outcome = await checkGitRules(storage, config, { tool: 'df_pr', branch: currentBranch })
+        if (outcome.blocked) return blockedResult(outcome.blocked)
+
+        const issueKey = issueKeyFromBranch(currentBranch, config.jiraProjectKey)
+        const title = issueKey && !params.title.includes(issueKey) ? `${issueKey}: ${params.title}` : params.title
 
         const gitClient = createGitProviderClient(config)
 
@@ -560,12 +609,32 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
           }
         }
 
-        const result = await gitClient.createPullRequest({
-          title: params.title,
+        const request = {
+          title,
           body: params.body,
           head: currentBranch,
-          base: config.baseBranch,
-        })
+          base: target,
+          draft: params.draft,
+          reviewers: params.reviewers,
+          labels: params.labels,
+        }
+
+        if (!params.confirm) {
+          return {
+            content: [{
+              type: 'text' as const,
+              text: JSON.stringify(withWarnings({
+                preview: true,
+                provider: config.gitProvider,
+                issueKey,
+                ...request,
+                message: 'Usa confirm: true para crear el PR/MR.',
+              }, outcome), null, 2),
+            }],
+          }
+        }
+
+        const result = await gitClient.createPullRequest(request)
 
         return {
           content: [{
@@ -576,7 +645,39 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
               url: result.url,
               number: result.number ?? result.iid,
               title: result.title,
+              base: target,
+              issueKey,
+              ...(result.warnings || outcome.warnings.length ? { warnings: [...(result.warnings ?? []), ...outcome.warnings] } : {}),
             }, null, 2),
+          }],
+        }
+      } catch (err) {
+        return {
+          isError: true,
+          content: [{ type: 'text' as const, text: `Error: ${err instanceof Error ? err.message : String(err)}` }],
+        }
+      }
+    },
+  )
+
+  // ── df_pr_status ──
+  server.tool(
+    'df_pr_status',
+    'Estado del PR/MR de una rama (por defecto la actual): estado, borrador, mergeable, checks/pipeline y revisiones. Solo lectura.',
+    {
+      branch: z.string().optional().describe('Rama (por defecto la actual)'),
+    },
+    async (params) => {
+      try {
+        const config = await storage.resolveProject(process.cwd())
+        const cwd = getProjectCwd(config)
+        const branch = params.branch ? await validateBranchRef(`refs/heads/${params.branch}`, cwd) : await getCurrentBranch(cwd)
+        if (!branch) throw new Error('No hay rama actual (HEAD desacoplado)')
+        const status = await createGitProviderClient(config).getPullRequestStatus(branch)
+        return {
+          content: [{
+            type: 'text' as const,
+            text: JSON.stringify(status ?? { found: false, branch }, null, 2),
           }],
         }
       } catch (err) {

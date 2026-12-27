@@ -71,28 +71,19 @@ export async function getCurrentBranch(cwd?: string): Promise<string> {
   return gitExec(['branch', '--show-current'], cwd)
 }
 
-export async function detectBaseBranch(cwd?: string): Promise<string> {
+export async function detectBaseBranch(cwd?: string, remote = 'origin'): Promise<string> {
   // Intentar symbolic-ref primero
   try {
-    const ref = await gitExec(['symbolic-ref', 'refs/remotes/origin/HEAD'], cwd)
+    const ref = await gitExec(['symbolic-ref', `refs/remotes/${remote}/HEAD`], cwd)
     // refs/remotes/origin/main → main
-    return ref.replace('refs/remotes/origin/', '')
+    return ref.replace(`refs/remotes/${remote}/`, '')
   } catch {
-    // Fallback: verificar si existe origin/main o origin/master
+    // Fallback: verificar si existe <remote>/main o <remote>/master
   }
 
-  try {
-    await gitExec(['rev-parse', '--verify', 'origin/main'], cwd)
-    return 'main'
-  } catch {
-    // main no existe
-  }
-
-  try {
-    await gitExec(['rev-parse', '--verify', 'origin/master'], cwd)
-    return 'master'
-  } catch {
-    // master tampoco existe
+  for (const candidate of ['main', 'master']) {
+    const res = await gitExecRaw(['rev-parse', '--verify', '-q', `refs/remotes/${remote}/${candidate}`], cwd)
+    if (res.code === 0) return candidate
   }
 
   throw new Error('No se pudo detectar la rama base (main/master). Configura baseBranch manualmente.')

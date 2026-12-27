@@ -37,24 +37,22 @@ export function parseRemoteString(remoteUrl: string): GitRemoteInfo {
   }
 
   // Detectar provider por host
-  let provider: 'github' | 'gitlab'
-  if (host === 'github.com') {
-    provider = 'github'
-  } else {
-    // gitlab.com o cualquier otro host → GitLab (self-hosted o cloud)
-    provider = 'gitlab'
-  }
+  // github.com, GitHub Enterprise (github.empresa.com, *.ghe.com) -> GitHub; everything else -> GitLab.
+  // df_project_setup accepts an explicit gitProvider when the host name is ambiguous.
+  const hostname = host.replace(/^[^@]*@/, '').replace(/:\d+$/, '').toLowerCase()
+  const provider: 'github' | 'gitlab' =
+    hostname === 'github.com' || /(^|\.)github\./.test(hostname) || hostname.endsWith('.ghe.com') ? 'github' : 'gitlab'
 
-  return { provider, owner, repo, url: remoteUrl }
+  return { provider, owner, repo, url: remoteUrl, host: hostname }
 }
 
 /**
  * Detecta el remote origin del directorio actual y lo parsea.
  */
-export async function parseRemoteUrl(cwd?: string): Promise<GitRemoteInfo> {
-  const remoteUrl = await gitExec(['remote', 'get-url', 'origin'], cwd)
+export async function parseRemoteUrl(cwd?: string, remote = 'origin'): Promise<GitRemoteInfo> {
+  const remoteUrl = await gitExec(['remote', 'get-url', '--', remote], cwd)
   if (!remoteUrl) {
-    throw new Error('No hay remote "origin" configurado. Configura un remote primero.')
+    throw new Error(`No hay remote "${remote}" configurado. Configura un remote primero.`)
   }
   return parseRemoteString(remoteUrl)
 }

@@ -1,11 +1,13 @@
 import type { ProjectConfig } from '../types.js'
 import type { GitProviderClient } from './types.js'
-import { GitHubClient } from './github.js'
+import { GitHubClient, githubApiBase } from './github.js'
 import { GitLabClient } from './gitlab.js'
+import { resolveSecret } from '../secrets.js'
 
 export function createGitProviderClient(config: ProjectConfig): GitProviderClient {
+  const token = resolveSecret(config.gitAuth.token)
   if (config.gitProvider === 'github') {
-    return new GitHubClient(config.gitAuth.token, config.repoOwner, config.repoName)
+    return new GitHubClient(token, config.repoOwner, config.repoName, githubApiBase(config.gitProviderUrl))
   }
 
   if (!config.repoId) {
@@ -13,5 +15,5 @@ export function createGitProviderClient(config: ProjectConfig): GitProviderClien
   }
 
   const baseUrl = config.gitProviderUrl ?? 'https://gitlab.com'
-  return new GitLabClient(config.gitAuth.token, baseUrl, config.repoId)
+  return new GitLabClient(token, baseUrl, config.repoId)
 }

@@ -1,10 +1,11 @@
 import { mkdir, readFile, writeFile, readdir, unlink, chmod, rename } from 'node:fs/promises'
+import { realpathSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
-import { join, dirname, normalize } from 'node:path'
+import { join, dirname, normalize, basename } from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import type { ProjectConfig, FlowDefinition, ServerConfig, Rule } from './types.js'
-import { DEFAULT_FLOW, DEFAULT_RULES } from './types.js'
+import { DEFAULT_FLOWS, DEFAULT_FLOWS_VERSION, DEFAULT_RULES } from './types.js'
 
 export function sanitizeName(name: string): string {
   return name
@@ -14,12 +15,50 @@ export function sanitizeName(name: string): string {
     .replace(/^-|-$/g, '')
 }
 
+/** Canonical form of a path for scope matching: resolves symlinks (/var -> /private/var on macOS) when it exists. */
+export function canonicalPath(path: string): string {
+  // Resolve the deepest existing ancestor so /link/not-yet-created still maps to /real/not-yet-created.
+  let current = normalize(path)
+  const rest: string[] = []
+  let resolved = current
+  for (;;) {
+    try {
+      resolved = join(realpathSync.native(current), ...rest)
+      break
+    } catch {
+      const parent = dirname(current)
+      if (parent === current) {
+        resolved = normalize(path)
+        break
+      }
+      rest.unshift(basename(current))
+      current = parent
+    }
+  }
+  return normalize(resolved).replace(/\\/g, '/').replace(/\/+$/, '') || '/'
+}
+
+function isWithin(cwd: string, scope: string): boolean {
+  return cwd === scope || cwd.startsWith(scope.endsWith('/') ? scope : scope + '/')
+}
+
+/** Working directory for git commands: the project path that contains cwd, else the first path. */
+export function projectCwd(config: { paths: string[] }, cwd: string = process.cwd()): string {
+  const current = canonicalPath(cwd)
+  const match = config.paths
+    .map((p) => ({ p, c: canonicalPath(p) }))
+    .filter(({ c }) => isWithin(current, c))
+    .sort((a, b) => b.c.length - a.c.length)[0]
+  return match?.p ?? config.paths[0] ?? cwd
+}
+
 export class Storage {
   private readonly baseDir: string
   private readonly projectsDir: string
   private readonly flowsDir: string
   private readonly rulesDir: string
   private activeProject: string | null = null
+  private rulesSeeded = false
   private readonly configFile: string
 
   constructor(baseDir?: string) {
@@ -92,16 +131,10 @@ export class Storage {
     }
 
     // 2. Default por scope (CWD matchea paths del proyecto)
-    const normalizedCwd = normalize(cwd).replace(/\\/g, '/')
+    const normalizedCwd = canonicalPath(cwd)
     const projects = await this.listProjects()
-    for (const project of projects) {
-      for (const path of project.paths) {
-        const normalizedPath = normalize(path).replace(/\\/g, '/')
-        if (normalizedCwd === normalizedPath || normalizedCwd.startsWith(normalizedPath + '/')) {
-          return project
-        }
-      }
-    }
+    const found = await this.resolveDefaultProject(cwd)
+    if (found) return found
 
     const projectNames = projects.map((p) => p.name).join(', ')
     throw new Error(
@@ -113,17 +146,19 @@ export class Storage {
 
   /** Resuelve el proyecto default por scope (sin considerar active de sesión) */
   resolveDefaultProject(cwd: string): Promise<ProjectConfig | null> {
-    const normalizedCwd = normalize(cwd).replace(/\\/g, '/')
+    const normalizedCwd = canonicalPath(cwd)
     return this.listProjects().then((projects) => {
+      // Most specific (longest) matching scope wins, so nested repos resolve to the right project.
+      let best: { project: ProjectConfig; length: number } | null = null
       for (const project of projects) {
         for (const path of project.paths) {
-          const normalizedPath = normalize(path).replace(/\\/g, '/')
-          if (normalizedCwd === normalizedPath || normalizedCwd.startsWith(normalizedPath + '/')) {
-            return project
+          const scope = canonicalPath(path)
+          if (isWithin(normalizedCwd, scope) && (!best || scope.length > best.length)) {
+            best = { project, length: scope.length }
           }
         }
       }
-      return null
+      return best?.project ?? null
     })
   }
 
@@ -174,27 +209,34 @@ export class Storage {
     await unlink(join(this.flowsDir, `${sanitizeName(name)}.yaml`))
   }
 
+  /**
+   * Seeds default flows. Fresh installs get all of them; existing installs receive only flows added
+   * after their recorded defaultFlowsVersion, so flows the user deleted are not recreated.
+   */
   async ensureDefaultFlow(): Promise<void> {
     await this.ensureDir('flows')
-    try {
-      const files = await readdir(this.flowsDir)
-      if (files.filter((f) => f.endsWith('.yaml')).length === 0) {
-        await this.saveFlow(DEFAULT_FLOW)
-      }
-    } catch {
-      await this.saveFlow(DEFAULT_FLOW)
+    const files = (await readdir(this.flowsDir).catch(() => [] as string[])).filter((f) => f.endsWith('.yaml'))
+    const config = await this.getConfig()
+    const seeded = typeof config.defaultFlowsVersion === 'number' ? config.defaultFlowsVersion : files.length > 0 ? 1 : 0
+    if (seeded >= DEFAULT_FLOWS_VERSION) return
+    // Version 1 shipped only start-task.
+    const toSeed = seeded === 0 ? DEFAULT_FLOWS : DEFAULT_FLOWS.filter((f) => f.name !== 'start-task')
+    for (const flow of toSeed) {
+      if (!files.includes(`${sanitizeName(flow.name)}.yaml`)) await this.saveFlow(flow)
     }
+    await this.setConfig('defaultFlowsVersion', DEFAULT_FLOWS_VERSION)
   }
 
   // ── Rules ──
 
   async saveRule(rule: Rule): Promise<void> {
-    await this.ensureDir('rules')
+    await this.ensureDefaultRules()
     const filePath = join(this.rulesDir, `${sanitizeName(rule.name)}.json`)
     await this.writeJson(filePath, rule)
   }
 
   async getRule(name: string): Promise<Rule | null> {
+    await this.ensureDefaultRules()
     return this.readJson<Rule>(join(this.rulesDir, `${sanitizeName(name)}.json`))
   }
 
@@ -215,20 +257,25 @@ export class Storage {
     await unlink(join(this.rulesDir, `${sanitizeName(name)}.json`))
   }
 
+  /**
+   * Seeds the built-in rules exactly once. Runs before any rule read/write, so creating a custom rule
+   * first no longer prevents the defaults from existing. Legacy installs with rules are marked as seeded
+   * (their deleted defaults are not recreated).
+   */
   async ensureDefaultRules(): Promise<void> {
+    if (this.rulesSeeded) return
     await this.ensureDir('rules')
-    try {
-      const files = await readdir(this.rulesDir)
-      if (files.filter((f) => f.endsWith('.json')).length === 0) {
+    const config = await this.getConfig()
+    if (!config.defaultRulesSeeded) {
+      const files = (await readdir(this.rulesDir).catch(() => [] as string[])).filter((f) => f.endsWith('.json'))
+      if (files.length === 0) {
         for (const rule of DEFAULT_RULES) {
-          await this.saveRule(rule)
+          await this.writeJson(join(this.rulesDir, `${sanitizeName(rule.name)}.json`), rule)
         }
       }
-    } catch {
-      for (const rule of DEFAULT_RULES) {
-        await this.saveRule(rule)
-      }
+      await this.setConfig('defaultRulesSeeded', true)
     }
+    this.rulesSeeded = true
   }
 
   async getActiveRules(scope?: 'git' | 'jira', projectName?: string): Promise<Rule[]> {

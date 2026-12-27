@@ -6,6 +6,7 @@ import { registerJiraTools } from './tools/jira.js'
 import { registerGitTools } from './tools/git.js'
 import { registerFlowTools } from './tools/flow.js'
 import { registerRuleTools } from './tools/rule.js'
+import { registerWorkflowTools } from './tools/workflow.js'
 
 declare const __PKG_VERSION__: string
 
@@ -58,6 +59,7 @@ export function createServer(storageDir?: string): McpServer {
   registerGitTools(server, storage)
   registerFlowTools(server, storage)
   registerRuleTools(server, storage)
+  registerWorkflowTools(server, storage)
 
   return server
 }

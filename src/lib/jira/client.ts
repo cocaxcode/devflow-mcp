@@ -1,5 +1,6 @@
 export const DOWNLOAD_LIMIT = 100 * 1024 * 1024
 import type { ProjectConfig, JiraIssue, JiraTransition } from '../types.js'
+import { resolveSecret } from '../secrets.js'
 import type {
   JiraServerInfo,
   JiraIssueResponse,
@@ -26,10 +27,10 @@ export class JiraClient {
   private buildAuthHeader(config: ProjectConfig): string {
     if (config.jiraAuth.type === 'cloud') {
       const { email, apiToken } = config.jiraAuth
-      const encoded = Buffer.from(`${email}:${apiToken}`).toString('base64')
+      const encoded = Buffer.from(`${resolveSecret(email)}:${resolveSecret(apiToken)}`).toString('base64')
       return `Basic ${encoded}`
     }
-    return `Bearer ${config.jiraAuth.pat}`
+    return `Bearer ${resolveSecret(config.jiraAuth.pat)}`
   }
 
   async getAttachments(issueKey: string): Promise<Array<{ id: string; filename: string; size: number; mimeType: string; content: string }>> {
@@ -304,6 +305,21 @@ export class JiraClient {
       `/rest/api/${this.apiVersion}/issue/${issueKey}/assignee`,
       body,
     )
+  }
+
+  /** Log work. Jira requires started as yyyy-MM-dd'T'HH:mm:ss.SSSZ (local offset). */
+  async addWorklog(issueKey: string, timeSpentSeconds: number, started: Date, comment?: string): Promise<{ id: string; timeSpent?: string }> {
+    const pad = (n: number, w = 2) => String(Math.abs(n)).padStart(w, '0')
+    const offset = -started.getTimezoneOffset()
+    const startedStr = `${started.getFullYear()}-${pad(started.getMonth() + 1)}-${pad(started.getDate())}T${pad(started.getHours())}:${pad(started.getMinutes())}:${pad(started.getSeconds())}.${pad(started.getMilliseconds(), 3)}${offset >= 0 ? '+' : '-'}${pad(Math.floor(Math.abs(offset) / 60))}${pad(Math.abs(offset) % 60)}`
+    const body: Record<string, unknown> = { timeSpentSeconds, started: startedStr }
+    if (comment) {
+      body.comment = this.apiVersion === '3'
+        ? { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: comment }] }] }
+        : comment
+    }
+    const res = await this.request<{ id: string; timeSpent?: string }>('POST', `/rest/api/${this.apiVersion}/issue/${issueKey}/worklog`, body)
+    return { id: String(res?.id ?? ''), timeSpent: res?.timeSpent }
   }
 
   async getCurrentUser(): Promise<{ accountId: string; displayName: string }> {

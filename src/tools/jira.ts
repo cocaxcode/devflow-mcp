@@ -5,6 +5,7 @@ import type { Storage } from '../lib/storage.js'
 import { JiraClient } from '../lib/jira/client.js'
 import { descriptionRevision, editDescription } from '../lib/jira/description.js'
 import { markdownDescription } from '../lib/jira/markdown-description.js'
+import { applyRule, blockedResult, evaluateCustomRules } from '../lib/rules.js'
 
 /** Escapa caracteres especiales en valores JQL para prevenir inyección */
 function escapeJql(value: string): string {
@@ -17,7 +18,7 @@ function isValidIssueKey(key: string): boolean {
   return /^[A-Z][A-Z0-9_]+-\d+$/.test(key)
 }
 
-async function checkOwnIssueRule(
+export async function checkOwnIssueRule(
   storage: Storage,
   client: JiraClient,
   issueKey: string,
@@ -35,7 +36,9 @@ async function checkOwnIssueRule(
 
   if (!isOwner) {
     const msg = `Regla '${rule.name}': No puedes modificar el issue ${issueKey} porque esta asignado a ${issue.assignee?.displayName ?? 'nadie'}. Solo puedes consultar o comentar issues ajenos.`
-    return rule.action === 'block' ? msg : null
+    if (rule.action === 'block') return msg
+    console.error(`devflow-mcp: aviso ${msg}`)
+    return null
   }
 
   return null
@@ -160,7 +163,8 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
         const client = new JiraClient(config)
 
         const projectKey = params.project ?? config.jiraProjectKey
-        let jql = 'assignee = currentUser() AND status != Done ORDER BY updated DESC'
+        // statusCategory works for any language/workflow (Done, Finalizado, Closed, Released...)
+        let jql = 'assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC'
 
         if (projectKey) {
           const safeKey = escapeJql(projectKey)
@@ -169,7 +173,7 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
         if (params.status) {
           const safeStatus = escapeJql(params.status)
           jql = jql.replace(
-            'AND status != Done',
+            'AND statusCategory != Done',
             `AND status = "${safeStatus}"`,
           )
         }
@@ -304,24 +308,21 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
           }
         }
 
-        // Verificar regla no-close-issues
+        // Reglas: no-close-issues (por categoria de estado) y reglas declarativas sobre targetStatus
+        const outcome = await evaluateCustomRules(storage, config.name, 'jira', { tool: 'df_transition', targetStatus: target.to.name })
         const closeRules = await storage.getActiveRules('jira', config.name)
         const noCloseRule = closeRules.find((r) => r.name === 'no-close-issues')
         if (noCloseRule) {
           const category = target.to.statusCategory?.key
           if (!category || !['new', 'indeterminate', 'done'].includes(category)) {
-            throw new Error('No se puede determinar la categoria del estado de destino; transicion bloqueada.')
-          }
-          if (category === 'done') {
-            return {
-              isError: true,
-              content: [{
-                type: 'text' as const,
-                text: `Bloqueado por regla '${noCloseRule.name}': No se puede mover ${params.issueKey} a '${target.to.name}'. Los issues solo deben cerrarse desde Jira directamente.`,
-              }],
-            }
+            if (noCloseRule.action === 'block') throw new Error('No se puede determinar la categoria del estado de destino; transicion bloqueada.')
+            outcome.warnings.push(`Aviso de regla '${noCloseRule.name}': no se pudo determinar la categoria de '${target.to.name}'.`)
+          } else if (category === 'done') {
+            applyRule(outcome, noCloseRule, `No se puede mover ${params.issueKey} a '${target.to.name}'. Los issues solo deben cerrarse desde Jira directamente.`)
           }
         }
+        if (outcome.blocked) return blockedResult(outcome.blocked)
+        const warnings = outcome.warnings.length ? { warnings: outcome.warnings } : {}
 
         // Sin confirm → preview
         if (!params.confirm) {
@@ -333,6 +334,7 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
                 issueKey: params.issueKey,
                 transition: target.name,
                 targetStatus: target.to.name,
+                ...warnings,
                 message: 'Usa confirm: true para ejecutar esta transicion.',
               }, null, 2),
             }],
@@ -349,6 +351,7 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
               success: true,
               issueKey: params.issueKey,
               newStatus: target.to.name,
+              ...warnings,
             }, null, 2),
           }],
         }
@@ -364,9 +367,10 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
   // ── df_assign ──
   server.tool(
     'df_assign',
-    'Asignar un issue al usuario actual. Si el issue ya tiene asignado, no hace nada.',
+    'Asignar un issue sin asignar al usuario actual. Requiere confirm: true; sin confirm devuelve preview. Si ya esta asignado a ti no hace nada; si es de otra persona, bloquea.',
     {
       issueKey: z.string().describe('Clave del issue (ej: PROJ-123)'),
+      confirm: z.boolean().optional().describe('true para asignar'),
     },
     async (params) => {
       try {
@@ -401,6 +405,20 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
             content: [{
               type: 'text' as const,
               text: `Bloqueado: El issue ${params.issueKey} esta asignado a ${issue.assignee.displayName}. No se puede reasignar.`,
+            }],
+          }
+        }
+
+        if (!params.confirm) {
+          return {
+            content: [{
+              type: 'text' as const,
+              text: JSON.stringify({
+                preview: true,
+                issueKey: params.issueKey,
+                assignTo: currentUser.displayName,
+                message: 'Usa confirm: true para asignarte el issue.',
+              }, null, 2),
             }],
           }
         }

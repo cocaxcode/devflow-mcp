@@ -24,6 +24,10 @@ export interface ProjectConfig {
   gitProviderUrl?: string
   gitAuth: { token: string }
   baseBranch: string
+  /** Remote used for fetch/pull/push (default: origin). Upstream tracking is never configured. */
+  gitRemote?: string
+  /** Branch name template with {type}, {key}, {desc} (default: {type}/{key}-{desc}). */
+  branchTemplate?: string
   paths: string[]
   repoOwner: string
   repoName: string
@@ -75,13 +79,14 @@ export interface JiraTransition {
 
 // ── Git Types ──
 
-export type BranchType = 'feat' | 'fix'
+export type { BranchKind as BranchType } from './branch.js'
 
 export interface GitRemoteInfo {
   provider: 'github' | 'gitlab'
   owner: string
   repo: string
   url: string
+  host?: string
 }
 
 export interface WorkingDirStatus {
@@ -105,12 +110,26 @@ export interface PullRequestResult {
 export type RuleScope = 'git' | 'jira' | 'all'
 export type RuleAction = 'block' | 'warn'
 
+/**
+ * Declarative condition that makes a custom rule enforceable. All declared fields must match.
+ * - tools: tool names the rule applies to (e.g. ["df_push"])
+ * - branch: regex tested against the branch involved (new/pushed/merged branch)
+ * - targetStatus: case-insensitive regex tested against the Jira target status
+ */
+export interface RuleMatch {
+  tools?: string[]
+  branch?: string
+  targetStatus?: string
+}
+
 export interface Rule {
   name: string
   description: string
   enabled: boolean
   scope: RuleScope
   action: RuleAction
+  /** Without match the rule is advisory text for the AI; with match it is enforced by the server. */
+  match?: RuleMatch
   createdAt: string
   updatedAt: string
 }
@@ -195,6 +214,35 @@ export const DEFAULT_FLOW: FlowDefinition = {
   ],
 }
 
+export const PR_READY_FLOW: FlowDefinition = {
+  name: 'pr-ready',
+  trigger: "cuando el usuario dice 'PR listo', 'listo para revision', 'abre el PR' (opcionalmente con issue ID)",
+  steps: [
+    { tool: 'df_status', note: 'Comprobar rama, issue deducido, cambios sin commitear y commits sin subir. Si hay cambios sin commitear, preguntar si usar df_commit' },
+    { tool: 'df_push', confirm: true, note: 'Sube la rama a la del mismo nombre en el remote, sin upstream. Si no hay commits pendientes, continuar' },
+    { tool: 'df_issue', note: 'Leer el issue para redactar titulo y descripcion del PR (resumen, que cambia, como probarlo)' },
+    { tool: 'df_pr', confirm: true, note: 'El titulo lleva la clave del issue. Mostrar preview al usuario antes de confirmar' },
+    { tool: 'df_statuses', note: 'Buscar la transicion a "In Review" / "En revision" o equivalente' },
+    { tool: 'df_transition', target: 'In Review', confirm: true, note: 'Si no existe un estado de revision, saltar' },
+    { tool: 'df_comment', confirm: true, note: 'Comentar en el issue el enlace al PR/MR' },
+  ],
+}
+
+export const FINISH_FLOW: FlowDefinition = {
+  name: 'finish-task',
+  trigger: "cuando el usuario dice 'ya se mergeo', 'terminar tarea', 'limpiar rama'",
+  steps: [
+    { tool: 'df_pr_status', note: 'Confirmar que el PR/MR esta mergeado' },
+    { tool: 'df_finish', confirm: true, note: 'Vuelve a la base actualizada y borra la rama local. No cierra el issue (regla no-close-issues)' },
+    { tool: 'df_worklog', note: 'Opcional: preguntar si quiere imputar tiempo antes de cerrar' },
+  ],
+}
+
+export const DEFAULT_FLOWS: FlowDefinition[] = [DEFAULT_FLOW, PR_READY_FLOW, FINISH_FLOW]
+
+/** Bump when DEFAULT_FLOWS gains new entries so existing installs receive them once. */
+export const DEFAULT_FLOWS_VERSION = 2
+
 // ── Valid Tool Names (for flow validation) ──
 
 export const VALID_TOOL_NAMES = [
@@ -226,6 +274,11 @@ export const VALID_TOOL_NAMES = [
   'df_push',
   'df_merge',
   'df_pr',
+  'df_pr_status',
+  'df_status',
+  'df_commit',
+  'df_worklog',
+  'df_finish',
   'df_rule_create',
   'df_rule_list',
   'df_rule_get',

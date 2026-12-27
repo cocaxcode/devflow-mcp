@@ -1,11 +1,19 @@
 import type { PullRequestResult } from '../types.js'
-import type { GitProviderClient, CreatePullRequestParams } from './types.js'
+import type { GitProviderClient, CreatePullRequestParams, PullRequestStatus } from './types.js'
+import { aggregateChecks } from './types.js'
 
 interface GitLabMRResponse {
   web_url: string
   iid: number
   title: string
   state: string
+  draft?: boolean
+  work_in_progress?: boolean
+  source_branch?: string
+  target_branch?: string
+  detailed_merge_status?: string
+  merge_status?: string
+  head_pipeline?: { status: string; web_url?: string } | null
 }
 
 interface GitLabProjectResponse {
@@ -33,15 +41,30 @@ export class GitLabClient implements GitProviderClient {
     this.projectId = projectId
   }
 
-  async createPullRequest(params: CreatePullRequestParams): Promise<PullRequestResult> {
+  async createPullRequest(params: CreatePullRequestParams): Promise<PullRequestResult & { warnings?: string[] }> {
+    const warnings: string[] = []
+    const reviewerIds: number[] = []
+    for (const username of params.reviewers ?? []) {
+      try {
+        const users = await this.request<Array<{ id: number; username: string }>>('GET', `/api/v4/users?${new URLSearchParams({ username })}`)
+        const user = users?.find((u) => u.username === username)
+        if (user) reviewerIds.push(user.id)
+        else warnings.push(`Revisor no encontrado en GitLab: ${username}`)
+      } catch (err) {
+        warnings.push(`No se pudo resolver el revisor ${username}: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+    const title = params.draft && !/^(draft|wip):/i.test(params.title) ? `Draft: ${params.title}` : params.title
     const res = await this.request<GitLabMRResponse>(
       'POST',
       `/api/v4/projects/${this.projectId}/merge_requests`,
       {
-        title: params.title,
+        title,
         description: params.body ?? '',
         source_branch: params.head,
         target_branch: params.base,
+        ...(params.labels?.length ? { labels: params.labels.join(',') } : {}),
+        ...(reviewerIds.length ? { reviewer_ids: reviewerIds } : {}),
       },
     )
 
@@ -51,6 +74,36 @@ export class GitLabClient implements GitProviderClient {
       iid: res.iid,
       title: res.title,
       state: res.state,
+      ...(warnings.length ? { warnings } : {}),
+    }
+  }
+
+  async getPullRequestStatus(head: string): Promise<PullRequestStatus | null> {
+    const list = async (state?: string) => this.request<GitLabMRResponse[]>(
+      'GET',
+      `/api/v4/projects/${this.projectId}/merge_requests?${new URLSearchParams({ source_branch: head, order_by: 'updated_at', ...(state ? { state } : {}) })}`,
+    )
+    const found = (await list('opened'))?.[0] ?? (await list())?.[0]
+    if (!found) return null
+    const mr = await this.request<GitLabMRResponse>('GET', `/api/v4/projects/${this.projectId}/merge_requests/${found.iid}`)
+    const approvals = await this.request<{ approved_by?: Array<{ user: { username: string } }> }>(
+      'GET',
+      `/api/v4/projects/${this.projectId}/merge_requests/${found.iid}/approvals`,
+    ).catch(() => ({ approved_by: [] }))
+    const details = mr.head_pipeline ? [{ name: 'pipeline', status: mr.head_pipeline.status }] : []
+    return {
+      provider: 'gitlab',
+      url: mr.web_url,
+      number: mr.iid,
+      title: mr.title,
+      state: mr.state,
+      draft: Boolean(mr.draft ?? mr.work_in_progress),
+      merged: mr.state === 'merged',
+      base: mr.target_branch ?? '',
+      head: mr.source_branch ?? head,
+      mergeable: mr.detailed_merge_status ?? mr.merge_status ?? null,
+      checks: { state: aggregateChecks(details), details },
+      reviews: { approvals: (approvals?.approved_by ?? []).map((a) => a.user.username), changesRequested: [], pending: [] },
     }
   }
 

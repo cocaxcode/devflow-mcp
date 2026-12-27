@@ -6,12 +6,16 @@ import { JiraClient } from '../lib/jira/client.js'
 import { parseRemoteUrl } from '../lib/git/detect.js'
 import { detectBaseBranch } from '../lib/git-exec.js'
 import { GitLabClient } from '../lib/git/gitlab.js'
+import { canonicalPath } from '../lib/storage.js'
+import { resolveSecret } from '../lib/secrets.js'
+import { DEFAULT_REMOTE, validateBranchTemplate, validateRemoteName } from '../lib/branch.js'
+import { stat } from 'node:fs/promises'
 
 export function registerProjectTools(server: McpServer, storage: Storage): void {
   // ── df_project_setup ──
   server.tool(
     'df_project_setup',
-    'Configurar un nuevo proyecto: vincula Jira + Git provider. Auto-detecta tipo de Jira, version API, provider Git y rama base. IMPORTANTE: Pide al usuario TODOS los datos de credenciales (email, token, URL). NUNCA inventes ni asumas credenciales.',
+    'Configurar un nuevo proyecto: vincula Jira + Git provider. Auto-detecta tipo de Jira, version API, provider Git y rama base del repo en path (o el directorio actual). Los secretos pueden darse como referencia env:VARIABLE para no guardarlos en claro. IMPORTANTE: Pide al usuario TODOS los datos de credenciales (email, token, URL). NUNCA inventes ni asumas credenciales.',
     {
       name: z.string().describe('Nombre del proyecto'),
       jiraUrl: z.string().describe('URL de Jira — PREGUNTA AL USUARIO, no la inventes (ej: https://myteam.atlassian.net)'),
@@ -22,19 +26,28 @@ export function registerProjectTools(server: McpServer, storage: Storage): void 
       gitToken: z.string().describe('Token de GitHub o GitLab — PREGUNTA AL USUARIO, es un secreto'),
       gitUrl: z.string().optional().describe('URL base del GitLab self-hosted (ej: https://gitlab.empresa.com). Si no se pasa, se extrae del remote.'),
       gitProject: z.string().optional().describe('Path completo del proyecto en GitLab (ej: grupo/subgrupo/repo). Util cuando el remote es un fork pero se quiere vincular al proyecto principal.'),
+      gitProvider: z.enum(['github', 'gitlab']).optional().describe('Forzar provider si el host no lo deja claro (ej: GitHub Enterprise con dominio propio)'),
+      path: z.string().optional().describe('Ruta absoluta del repositorio (por defecto el directorio actual)'),
+      gitRemote: z.string().optional().describe('Remote para fetch/pull/push (por defecto origin)'),
+      branchTemplate: z.string().optional().describe('Plantilla de nombre de rama con {type}, {key}, {desc} (por defecto {type}/{key}-{desc})'),
     },
     async (params) => {
       try {
+        const repoPath = params.path ?? process.cwd()
+        if (!repoPath.startsWith('/') && !/^[A-Za-z]:[\\/]/.test(repoPath)) throw new Error('path debe ser una ruta absoluta')
+        if (!(await stat(repoPath).catch(() => null))?.isDirectory()) throw new Error(`El directorio ${repoPath} no existe`)
+        const gitRemote = validateRemoteName(params.gitRemote ?? DEFAULT_REMOTE)
+        if (params.branchTemplate) validateBranchTemplate(params.branchTemplate)
         // Validar auth de Jira
         let jiraAuth: JiraCloudAuth | JiraServerAuth
         let authHeader: string
 
         if (params.jiraPat) {
           jiraAuth = { type: 'server', pat: params.jiraPat }
-          authHeader = `Bearer ${params.jiraPat}`
+          authHeader = `Bearer ${resolveSecret(params.jiraPat)}`
         } else if (params.jiraEmail && params.jiraToken) {
           jiraAuth = { type: 'cloud', email: params.jiraEmail, apiToken: params.jiraToken }
-          const encoded = Buffer.from(`${params.jiraEmail}:${params.jiraToken}`).toString('base64')
+          const encoded = Buffer.from(`${resolveSecret(params.jiraEmail)}:${resolveSecret(params.jiraToken)}`).toString('base64')
           authHeader = `Basic ${encoded}`
         } else {
           const missing: string[] = []
@@ -66,10 +79,11 @@ export function registerProjectTools(server: McpServer, storage: Storage): void 
         }
 
         // Detectar git remote
-        const remote = await parseRemoteUrl()
+        const detected = await parseRemoteUrl(repoPath, gitRemote)
+        const remote = { ...detected, provider: params.gitProvider ?? detected.provider }
 
         // Detectar rama base
-        const baseBranch = await detectBaseBranch()
+        const baseBranch = await detectBaseBranch(repoPath, gitRemote)
 
         // Si es GitLab, obtener project ID
         let repoId: number | undefined
@@ -94,7 +108,10 @@ export function registerProjectTools(server: McpServer, storage: Storage): void 
               ?? 'gitlab.com'
             gitProviderUrl = `https://${glBaseUrl}`
           }
-          repoId = await GitLabClient.getProjectId(params.gitToken, gitProviderUrl, resolvedOwner, resolvedRepo)
+          repoId = await GitLabClient.getProjectId(resolveSecret(params.gitToken), gitProviderUrl, resolvedOwner, resolvedRepo)
+        } else if (remote.host && remote.host !== 'github.com') {
+          // GitHub Enterprise Server: API lives at https://host/api/v3
+          gitProviderUrl = params.gitUrl ? params.gitUrl.replace(/\/+$/, '') : `https://${remote.host}`
         }
 
         const now = new Date().toISOString()
@@ -109,7 +126,9 @@ export function registerProjectTools(server: McpServer, storage: Storage): void 
           gitProviderUrl,
           gitAuth: { token: params.gitToken },
           baseBranch,
-          paths: [process.cwd()],
+          ...(gitRemote !== DEFAULT_REMOTE ? { gitRemote } : {}),
+          ...(params.branchTemplate ? { branchTemplate: params.branchTemplate } : {}),
+          paths: [canonicalPath(repoPath)],
           repoOwner: resolvedOwner,
           repoName: resolvedRepo,
           repoId,
@@ -157,6 +176,9 @@ export function registerProjectTools(server: McpServer, storage: Storage): void 
       gitUrl: z.string().optional().describe('URL base del GitLab self-hosted (ej: https://gitlab.empresa.com)'),
       gitProject: z.string().optional().describe('Path completo del proyecto en GitLab (ej: grupo/subgrupo/repo)'),
       baseBranch: z.string().optional().describe('Rama base (main/master)'),
+      gitRemote: z.string().optional().describe('Remote para fetch/pull/push (por defecto origin)'),
+      branchTemplate: z.string().optional().describe('Plantilla de rama con {type}, {key}, {desc}'),
+      addPath: z.string().optional().describe('Ruta absoluta adicional que pertenece a este proyecto'),
     },
     async (params) => {
       try {
@@ -202,10 +224,10 @@ export function registerProjectTools(server: McpServer, storage: Storage): void 
           // Re-detectar tipo y version
           let authHeader: string
           if (project.jiraAuth.type === 'cloud') {
-            const encoded = Buffer.from(`${project.jiraAuth.email}:${project.jiraAuth.apiToken}`).toString('base64')
+            const encoded = Buffer.from(`${resolveSecret(project.jiraAuth.email)}:${resolveSecret(project.jiraAuth.apiToken)}`).toString('base64')
             authHeader = `Basic ${encoded}`
           } else {
-            authHeader = `Bearer ${project.jiraAuth.pat}`
+            authHeader = `Bearer ${resolveSecret(project.jiraAuth.pat)}`
           }
           const { jiraType, jiraApiVersion } = await JiraClient.detect(project.jiraUrl, authHeader)
           project.jiraType = jiraType
@@ -234,7 +256,7 @@ export function registerProjectTools(server: McpServer, storage: Storage): void 
         if (project.gitProvider === 'gitlab' && (params.gitUrl || params.gitProject || params.gitToken)) {
           const baseUrl = project.gitProviderUrl ?? 'https://gitlab.com'
           project.repoId = await GitLabClient.getProjectId(
-            project.gitAuth.token,
+            resolveSecret(project.gitAuth.token),
             baseUrl,
             project.repoOwner,
             project.repoName,
@@ -243,6 +265,23 @@ export function registerProjectTools(server: McpServer, storage: Storage): void 
 
         if (params.baseBranch) {
           project.baseBranch = params.baseBranch
+        }
+
+        if (params.gitRemote) {
+          project.gitRemote = validateRemoteName(params.gitRemote)
+        }
+
+        if (params.branchTemplate) {
+          validateBranchTemplate(params.branchTemplate)
+          project.branchTemplate = params.branchTemplate
+        }
+
+        if (params.addPath) {
+          if (!(await stat(params.addPath).catch(() => null))?.isDirectory()) throw new Error(`El directorio ${params.addPath} no existe`)
+          const canonical = canonicalPath(params.addPath)
+          const owner = (await storage.listProjects()).find((p) => p.name !== project.name && p.paths.some((x) => canonicalPath(x) === canonical))
+          if (owner) throw new Error(`El directorio ya pertenece al proyecto '${owner.name}'`)
+          if (!project.paths.some((x) => canonicalPath(x) === canonical)) project.paths.push(canonical)
         }
 
         project.updatedAt = new Date().toISOString()
