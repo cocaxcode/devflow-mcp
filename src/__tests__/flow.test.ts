@@ -45,13 +45,13 @@ describe('Flow Tools (integration)', () => {
 
   it('df_flow_create with valid tools', async () => {
     const result = await callTool(ctx.client, 'df_flow_create', {
-      name: 'pr-ready',
+      name: 'my-pr-ready',
       trigger: 'when user says PR listo',
       steps: [{ tool: 'df_pr' }, { tool: 'df_transition', target: 'Code Review', confirm: true }],
     })
     expect(result.isError).toBeFalsy()
     const parsed = JSON.parse(result.text)
-    expect(parsed.flow.name).toBe('pr-ready')
+    expect(parsed.flow.name).toBe('my-pr-ready')
   })
 
   it('df_flow_create with invalid tool name returns error', async () => {

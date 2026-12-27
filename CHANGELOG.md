@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1
+
+- `start-task` no longer assigns the issue automatically: it says who the issue is assigned to and asks before calling `df_assign`; issues assigned to someone else are never reassigned. The question comes before the transition, so `only-own-issues` doesn't block it unexpectedly.
+- Untouched `start-task` flows from 0.1.x/0.2.0 are migrated automatically; customised ones are kept.
+- Fix: `df_flow_get` (and other flow reads) on a fresh install no longer fail before `df_flow_list` has been called.
+
 ## 0.2.0
 
 ### Breaking / behaviour changes

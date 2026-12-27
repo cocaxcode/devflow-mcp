@@ -644,6 +644,54 @@ describe('default flows', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+  it('start-task never auto-assigns: it asks first', async () => {
+    const flow = JSON.parse((await callTool(ctx.client, 'df_flow_get', { name: 'start-task' })).text)
+    const assign = flow.steps.find((st: { tool: string }) => st.tool === 'df_assign')
+    expect(assign.note).toContain('NUNCA asignar automaticamente')
+    expect(assign.note).toContain('PREGUNTA')
+    expect(assign.confirm).toBe(true)
+    // asked before moving the issue, so only-own-issues does not block the transition unexpectedly
+    const tools = flow.steps.map((st: { tool: string }) => st.tool)
+    expect(tools.indexOf('df_assign')).toBeLessThan(tools.indexOf('df_transition'))
+  })
+  it.each([
+    ['0.1.x', 'Solo si df_find_branch no encontro rama. Internamente: checkout main/master, pull, crear rama', undefined],
+    [
+      '0.2.0',
+      'Solo si df_find_branch no encontro rama. Internamente: fetch de la rama base desde origin y crear la rama con --no-track (sin upstream)',
+      2,
+    ],
+  ])('migrates an untouched %s start-task and keeps customised ones', async (_v, branchNote, version) => {
+    const legacy = {
+      name: 'start-task',
+      trigger: "cuando el usuario dice 'vamos con', 'empezar tarea', 'nueva tarea' + issue ID",
+      steps: [
+        { tool: 'df_issue', note: 'AI lee el detalle, resume brevemente la tarea' },
+        { tool: 'df_find_branch', note: 'Si found=true: df_checkout a esa rama y saltar df_branch. Si found=false: continuar' },
+        { tool: 'df_branch', confirm: true, note: branchNote },
+        { tool: 'df_statuses', note: 'Obtener transiciones disponibles para saber el ID de "In Progress" o equivalente' },
+        { tool: 'df_transition', target: 'In Progress', confirm: true },
+        { tool: 'df_assign', note: 'Si el issue no tiene asignado, asignarlo al usuario actual' },
+      ],
+    }
+    for (const customised of [false, true]) {
+      const dir = mkdtempSync(join(tmpdir(), 'df-mig-'))
+      try {
+        const seedStorage = new Storage(dir)
+        const flow = customised ? { ...legacy, trigger: 'mi trigger propio' } : legacy
+        mkdirSync(join(dir, 'flows'))
+        writeFileSync(join(dir, 'flows', 'start-task.yaml'), (await import('yaml')).stringify(flow))
+        if (version) await seedStorage.setConfig('defaultFlowsVersion', version)
+        const after = (await new Storage(dir).listFlows()).find((f) => f.name === 'start-task')!
+        const assign = after.steps.find((st) => st.tool === 'df_assign')!
+        if (customised) expect(after.trigger).toBe('mi trigger propio')
+        else expect(assign.note).toContain('NUNCA asignar automaticamente')
+        if (customised) expect(assign.note).toBe('Si el issue no tiene asignado, asignarlo al usuario actual')
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }
+  })
   it('flows can reference the new tools', async () => {
     const r = await callTool(ctx.client, 'df_flow_create', {
       name: 'x',

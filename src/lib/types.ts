@@ -190,7 +190,7 @@ export const DEFAULT_FLOW: FlowDefinition = {
   steps: [
     {
       tool: 'df_issue',
-      note: 'AI lee el detalle, resume brevemente la tarea',
+      note: 'Resume brevemente la tarea e indica a quien esta asignada (sin asignar, a ti o a otra persona)',
     },
     {
       tool: 'df_find_branch',
@@ -199,7 +199,12 @@ export const DEFAULT_FLOW: FlowDefinition = {
     {
       tool: 'df_branch',
       confirm: true,
-      note: 'Solo si df_find_branch no encontro rama. Internamente: fetch de la rama base desde origin y crear la rama con --no-track (sin upstream)',
+      note: 'Solo si df_find_branch no encontro rama. Internamente: fetch de la rama base desde el remote y crear la rama con --no-track (sin upstream)',
+    },
+    {
+      tool: 'df_assign',
+      confirm: true,
+      note: 'NUNCA asignar automaticamente. Si el issue esta sin asignar, PREGUNTA al usuario si quiere asignarselo y solo si dice que si llama a df_assign (preview y luego confirm). Si esta asignado a otra persona, avisalo y no lo reasignes. Si ya es suyo, saltar',
     },
     {
       tool: 'df_statuses',
@@ -209,12 +214,33 @@ export const DEFAULT_FLOW: FlowDefinition = {
       tool: 'df_transition',
       target: 'In Progress',
       confirm: true,
-    },
-    {
-      tool: 'df_assign',
-      note: 'Si el issue no tiene asignado, asignarlo al usuario actual',
+      note: 'Si el issue no es del usuario, la regla only-own-issues lo bloqueara: avisa y salta este paso',
     },
   ],
+}
+
+/** start-task as shipped up to 0.2.0 (auto-assigned). Used to migrate untouched copies. */
+const LEGACY_START_TASK_NOTES = [
+  'Solo si df_find_branch no encontro rama. Internamente: checkout main/master, pull, crear rama',
+  'Solo si df_find_branch no encontro rama. Internamente: fetch de la rama base desde origin y crear la rama con --no-track (sin upstream)',
+]
+
+/** True when a stored start-task is an unmodified legacy default (safe to replace). */
+export function isLegacyStartTask(flow: FlowDefinition | null): boolean {
+  if (!flow || flow.name !== 'start-task' || !Array.isArray(flow.steps)) return false
+  if (flow.trigger !== "cuando el usuario dice 'vamos con', 'empezar tarea', 'nueva tarea' + issue ID") return false
+  const sig = flow.steps.map((st) => `${st.tool}|${st.confirm ?? ''}|${st.target ?? ''}|${st.note ?? ''}`)
+  return LEGACY_START_TASK_NOTES.some((branchNote) => {
+    const legacy = [
+      'df_issue|||AI lee el detalle, resume brevemente la tarea',
+      'df_find_branch|||Si found=true: df_checkout a esa rama y saltar df_branch. Si found=false: continuar',
+      `df_branch|true||${branchNote}`,
+      'df_statuses|||Obtener transiciones disponibles para saber el ID de "In Progress" o equivalente',
+      'df_transition|true|In Progress|',
+      'df_assign|||Si el issue no tiene asignado, asignarlo al usuario actual',
+    ]
+    return sig.length === legacy.length && sig.every((v, k) => v === legacy[k])
+  })
 }
 
 export const PR_READY_FLOW: FlowDefinition = {
@@ -255,7 +281,7 @@ export const FINISH_FLOW: FlowDefinition = {
 export const DEFAULT_FLOWS: FlowDefinition[] = [DEFAULT_FLOW, PR_READY_FLOW, FINISH_FLOW]
 
 /** Bump when DEFAULT_FLOWS gains new entries so existing installs receive them once. */
-export const DEFAULT_FLOWS_VERSION = 2
+export const DEFAULT_FLOWS_VERSION = 3
 
 // ── Valid Tool Names (for flow validation) ──
 

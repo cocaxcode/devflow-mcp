@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { join, dirname, normalize, basename } from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import type { ProjectConfig, FlowDefinition, ServerConfig, Rule } from './types.js'
-import { DEFAULT_FLOWS, DEFAULT_FLOWS_VERSION, DEFAULT_RULES } from './types.js'
+import { DEFAULT_FLOW, DEFAULT_FLOWS, DEFAULT_FLOWS_VERSION, DEFAULT_RULES, isLegacyStartTask } from './types.js'
 
 export function sanitizeName(name: string): string {
   return name
@@ -169,6 +169,11 @@ export class Storage {
   }
 
   async getFlow(name: string): Promise<FlowDefinition | null> {
+    await this.ensureDefaultFlow()
+    return this.readFlow(name)
+  }
+
+  private async readFlow(name: string): Promise<FlowDefinition | null> {
     try {
       const filePath = join(this.flowsDir, `${sanitizeName(name)}.yaml`)
       const content = await readFile(filePath, 'utf-8')
@@ -221,6 +226,11 @@ export class Storage {
     const toSeed = seeded === 0 ? DEFAULT_FLOWS : DEFAULT_FLOWS.filter((f) => f.name !== 'start-task')
     for (const flow of toSeed) {
       if (!files.includes(`${sanitizeName(flow.name)}.yaml`)) await this.saveFlow(flow)
+    }
+    // Version 3: start-task no longer auto-assigns. Replace only untouched legacy copies; custom ones are kept.
+    if (seeded > 0 && seeded < 3) {
+      const current = await this.readFlow('start-task')
+      if (isLegacyStartTask(current)) await this.saveFlow(DEFAULT_FLOW)
     }
     await this.setConfig('defaultFlowsVersion', DEFAULT_FLOWS_VERSION)
   }

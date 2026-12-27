@@ -513,20 +513,24 @@ name: start-task
 trigger: "when the user says 'let's work on', 'start task', 'new task' + issue ID"
 steps:
   - tool: df_issue
-    note: "Read issue detail and summarize the task"
+    note: "Summarize the task and say who it is assigned to"
   - tool: df_find_branch
-    note: "Check if a branch already exists for this issue"
+    note: "If a branch exists, df_checkout it and skip df_branch"
   - tool: df_branch
     confirm: true
-    note: "Only if no existing branch was found"
+    note: "Only if no branch was found (fetch base, --no-track)"
+  - tool: df_assign
+    confirm: true
+    note: "NEVER auto-assign: if unassigned, ASK the user first; if assigned to someone else, warn and don't reassign"
   - tool: df_statuses
-    note: "Get transitions to find the 'In Progress' transition ID"
+    note: "Find the 'In Progress' transition"
   - tool: df_transition
     target: "In Progress"
     confirm: true
-  - tool: df_assign
-    note: "Assign the issue if it has no assignee"
+    note: "Blocked by only-own-issues if the issue isn't yours: warn and skip"
 ```
+
+Since 0.2.1 the issue is never assigned without asking. Untouched `start-task` flows from older versions are migrated automatically; customised ones are left as they are.
 
 ### Default: `pr-ready`
 
