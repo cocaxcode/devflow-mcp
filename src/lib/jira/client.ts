@@ -3,6 +3,8 @@ import type { ProjectConfig, JiraIssue, JiraTransition } from '../types.js'
 import { resolveSecret } from '../secrets.js'
 import type { JiraServerInfo, JiraIssueResponse, JiraSearchResponse, JiraTransitionsResponse, JiraMyselfResponse } from './types.js'
 
+type ChangelogHistory = { created: string; items?: Array<{ field: string; to?: string | null }> }
+
 export class JiraClient {
   private readonly baseUrl: string
   private readonly apiVersion: '2' | '3'
@@ -411,11 +413,26 @@ export class JiraClient {
       changelog?: { histories?: Array<{ created: string; items?: Array<{ field: string; to?: string | null }> }> }
     }>('GET', `/rest/api/${this.apiVersion}/issue/${issueKey}?fields=status,attachment&expand=changelog`)
     const statusId = String(raw.fields?.status?.id ?? '')
-    let entered: string | null = null
-    for (const h of raw.changelog?.histories ?? []) {
-      if ((h.items ?? []).some((i) => i.field === 'status' && String(i.to ?? '') === statusId)) {
-        if (!entered || Date.parse(h.created) > Date.parse(entered)) entered = h.created
+    const latestEntry = (histories: ChangelogHistory[]) => {
+      let entered: string | null = null
+      for (const h of histories) {
+        if ((h.items ?? []).some((i) => i.field === 'status' && String(i.to ?? '') === statusId)) {
+          if (!entered || Date.parse(h.created) > Date.parse(entered)) entered = h.created
+        }
       }
+      return entered
+    }
+    // The embedded changelog is capped (100 entries). On Cloud, page the dedicated endpoint from the newest
+    // page backwards so long-lived issues still report when they really entered their current status.
+    let entered: string | null
+    if (this.apiVersion === '3') {
+      try {
+        entered = await this.enteredStatusFromChangelog(issueKey, latestEntry)
+      } catch {
+        entered = latestEntry(raw.changelog?.histories ?? [])
+      }
+    } else {
+      entered = latestEntry(raw.changelog?.histories ?? [])
     }
     return {
       statusId,
@@ -428,6 +445,23 @@ export class JiraClient {
         created: a.created,
       })),
     }
+  }
+
+  private async enteredStatusFromChangelog(
+    issueKey: string,
+    latestEntry: (h: ChangelogHistory[]) => string | null,
+  ): Promise<string | null> {
+    type Page = { total?: number; values?: ChangelogHistory[] }
+    const pageSize = 100
+    const first = await this.request<Page>('GET', `/rest/api/3/issue/${issueKey}/changelog?startAt=0&maxResults=1`)
+    const total = first.total ?? 0
+    // newest page first, at most 10 pages (1000 entries)
+    for (let start = Math.max(0, total - pageSize), pages = 0; pages < 10; start = Math.max(0, start - pageSize), pages++) {
+      const page = await this.request<Page>('GET', `/rest/api/3/issue/${issueKey}/changelog?startAt=${start}&maxResults=${pageSize}`)
+      const found = latestEntry(page.values ?? [])
+      if (found || start === 0) return found
+    }
+    return null
   }
 
   async assignIssue(issueKey: string, accountId: string): Promise<void> {
@@ -513,10 +547,12 @@ export class JiraClient {
       Accept: 'application/json',
     }
 
+    // Uploads may be large (up to 100 MiB); regular API calls should answer quickly.
+    const timeoutMs = body instanceof FormData ? 180_000 : 30_000
     const init: RequestInit = {
       method,
       headers,
-      signal: AbortSignal.timeout(180_000),
+      signal: AbortSignal.timeout(timeoutMs),
       redirect: 'error',
     }
 
@@ -533,7 +569,7 @@ export class JiraClient {
       res = await fetch(url, init)
     } catch (err) {
       if (err instanceof DOMException && err.name === 'TimeoutError') {
-        throw new Error('Jira no responde (timeout 30s)')
+        throw new Error(`Jira no responde (timeout ${timeoutMs / 1000}s)`)
       }
       throw new Error(`Jira no accesible: ${err instanceof Error ? err.message : String(err)}`)
     }

@@ -47,9 +47,10 @@ export async function loadBoards(client: JiraClient, config: ProjectConfig): Pro
     }
   }
   const statusNames = await client.getStatusNames()
+  const columnsByBoard = await Promise.all(found.map((b) => client.getBoardColumns(b.id)))
   const views: BoardView[] = []
-  for (const b of found) {
-    const columns = await client.getBoardColumns(b.id)
+  for (const [index, b] of found.entries()) {
+    const columns = columnsByBoard[index]
     const guide = config.boards?.find((g) => g.boardId === b.id)
     views.push({
       boardId: b.id,

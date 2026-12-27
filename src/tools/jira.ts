@@ -221,6 +221,7 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
     {
       project: z.string().optional().describe('Filtrar por clave de proyecto (ej: PROJ)'),
       status: z.string().optional().describe('Filtrar por estado (ej: "To Do", "In Progress")'),
+      limit: z.number().int().min(1).max(100).optional().describe('Maximo de issues (por defecto 50, max 100)'),
     },
     async (params) => {
       try {
@@ -240,7 +241,10 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
           jql = jql.replace('AND statusCategory != Done', `AND status = "${safeStatus}"`)
         }
 
-        const issues = await client.searchIssues(jql)
+        const limit = params.limit ?? 50
+        const fetched = await client.searchIssues(jql, limit + 1)
+        const truncated = fetched.length > limit
+        const issues = fetched.slice(0, limit)
 
         const list = issues.map((i) => ({
           key: i.key,
@@ -256,6 +260,14 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
               type: 'text' as const,
               text: list.length > 0 ? JSON.stringify(list, null, 2) : 'No se encontraron issues asignados.',
             },
+            ...(truncated
+              ? [
+                  {
+                    type: 'text' as const,
+                    text: `Hay mas de ${limit} issues: se muestran los ${limit} actualizados mas recientemente. Filtra por status o sube limit (max 100).`,
+                  },
+                ]
+              : []),
           ],
         }
       } catch (err) {

@@ -69,6 +69,7 @@ export class Storage {
   private readonly rulesDir: string
   private activeProject: string | null = null
   private rulesSeeded = false
+  private dirSecured = false
   private readonly configFile: string
 
   constructor(baseDir?: string) {
@@ -175,7 +176,7 @@ export class Storage {
   async saveFlow(flow: FlowDefinition): Promise<void> {
     await this.ensureDir('flows')
     const filePath = join(this.flowsDir, `${sanitizeName(flow.name)}.yaml`)
-    await writeFile(filePath, stringifyYaml(flow), 'utf-8')
+    await this.writeAtomic(filePath, stringifyYaml(flow))
   }
 
   async getFlow(name: string): Promise<FlowDefinition | null> {
@@ -351,9 +352,14 @@ export class Storage {
 
   // ── Private Helpers ──
 
+  /** The data dir holds credentials: owner-only (0700) on POSIX; chmod is a no-op on Windows. */
   private async ensureDir(subdir?: string): Promise<void> {
     const dir = subdir ? join(this.baseDir, subdir) : this.baseDir
-    await mkdir(dir, { recursive: true })
+    await mkdir(dir, { recursive: true, mode: 0o700 })
+    if (!this.dirSecured) {
+      await chmod(this.baseDir, 0o700).catch(() => {})
+      this.dirSecured = true
+    }
   }
 
   private async readJson<T>(filePath: string): Promise<T | null> {
@@ -366,14 +372,21 @@ export class Storage {
   }
 
   private async writeJson(filePath: string, data: unknown): Promise<void> {
-    // Atomic write: write to temp file, then rename
+    await this.writeAtomic(filePath, JSON.stringify(data, null, 2))
+  }
+
+  /**
+   * Atomic write (temp file + rename) created owner-only from the start, so a concurrent reader never
+   * sees a half-written file and credentials are never briefly world-readable.
+   */
+  private async writeAtomic(filePath: string, content: string): Promise<void> {
     const tmpPath = join(dirname(filePath), `.tmp-${randomBytes(6).toString('hex')}`)
-    await writeFile(tmpPath, JSON.stringify(data, null, 2), 'utf-8')
+    await writeFile(tmpPath, content, { encoding: 'utf-8', mode: 0o600 })
     try {
       await rename(tmpPath, filePath)
     } catch {
-      // Windows: rename can fail if target exists, fallback to write
-      await writeFile(filePath, JSON.stringify(data, null, 2), 'utf-8')
+      // Windows: rename can fail if the target is locked; fall back to a direct write
+      await writeFile(filePath, content, { encoding: 'utf-8', mode: 0o600 })
       await unlink(tmpPath).catch(() => {})
     }
   }
