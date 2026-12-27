@@ -47,10 +47,12 @@ export function registerFlowTools(server: McpServer, storage: Storage): void {
         if (existing) {
           return {
             isError: true,
-            content: [{
-              type: 'text' as const,
-              text: `Error: Flow '${params.name}' ya existe. Usa df_flow_update para modificarlo.`,
-            }],
+            content: [
+              {
+                type: 'text' as const,
+                text: `Error: Flow '${params.name}' ya existe. Usa df_flow_update para modificarlo.`,
+              },
+            ],
           }
         }
 
@@ -63,10 +65,12 @@ export function registerFlowTools(server: McpServer, storage: Storage): void {
         await storage.saveFlow(flow)
 
         return {
-          content: [{
-            type: 'text' as const,
-            text: JSON.stringify({ message: `Flow '${params.name}' creado`, flow }, null, 2),
-          }],
+          content: [
+            {
+              type: 'text' as const,
+              text: JSON.stringify({ message: `Flow '${params.name}' creado`, flow }, null, 2),
+            },
+          ],
         }
       } catch (err) {
         return {
@@ -78,36 +82,31 @@ export function registerFlowTools(server: McpServer, storage: Storage): void {
   )
 
   // ── df_flow_list ──
-  server.tool(
-    'df_flow_list',
-    'Listar todos los flows configurados con nombre, disparador y numero de pasos.',
-    {},
-    async () => {
-      try {
-        const flows = await storage.listFlows()
+  server.tool('df_flow_list', 'Listar todos los flows configurados con nombre, disparador y numero de pasos.', {}, async () => {
+    try {
+      const flows = await storage.listFlows()
 
-        const list = flows.map((f) => ({
-          name: f.name,
-          trigger: f.trigger,
-          stepCount: f.steps.length,
-        }))
+      const list = flows.map((f) => ({
+        name: f.name,
+        trigger: f.trigger,
+        stepCount: f.steps.length,
+      }))
 
-        return {
-          content: [{
+      return {
+        content: [
+          {
             type: 'text' as const,
-            text: list.length > 0
-              ? JSON.stringify(list, null, 2)
-              : 'No hay flows configurados.',
-          }],
-        }
-      } catch (err) {
-        return {
-          isError: true,
-          content: [{ type: 'text' as const, text: `Error: ${err instanceof Error ? err.message : String(err)}` }],
-        }
+            text: list.length > 0 ? JSON.stringify(list, null, 2) : 'No hay flows configurados.',
+          },
+        ],
       }
-    },
-  )
+    } catch (err) {
+      return {
+        isError: true,
+        content: [{ type: 'text' as const, text: `Error: ${err instanceof Error ? err.message : String(err)}` }],
+      }
+    }
+  })
 
   // ── df_flow_get ──
   server.tool(
@@ -124,10 +123,12 @@ export function registerFlowTools(server: McpServer, storage: Storage): void {
           const available = flows.map((f) => f.name).join(', ')
           return {
             isError: true,
-            content: [{
-              type: 'text' as const,
-              text: `Error: Flow '${params.name}' no encontrado. Disponibles: ${available || 'ninguno'}`,
-            }],
+            content: [
+              {
+                type: 'text' as const,
+                text: `Error: Flow '${params.name}' no encontrado. Disponibles: ${available || 'ninguno'}`,
+              },
+            ],
           }
         }
 
@@ -180,10 +181,12 @@ export function registerFlowTools(server: McpServer, storage: Storage): void {
         await storage.saveFlow(flow)
 
         return {
-          content: [{
-            type: 'text' as const,
-            text: JSON.stringify({ message: `Flow '${params.name}' actualizado`, flow }, null, 2),
-          }],
+          content: [
+            {
+              type: 'text' as const,
+              text: JSON.stringify({ message: `Flow '${params.name}' actualizado`, flow }, null, 2),
+            },
+          ],
         }
       } catch (err) {
         return {
@@ -207,13 +210,19 @@ export function registerFlowTools(server: McpServer, storage: Storage): void {
         // Proteger flow default
         if (sanitizeName(params.name) === 'start-task' && !params.confirm) {
           return {
-            content: [{
-              type: 'text' as const,
-              text: JSON.stringify({
-                warning: "'start-task' es el flow por defecto. Usa confirm: true para eliminarlo.",
-                name: params.name,
-              }, null, 2),
-            }],
+            content: [
+              {
+                type: 'text' as const,
+                text: JSON.stringify(
+                  {
+                    warning: "'start-task' es el flow por defecto. Usa confirm: true para eliminarlo.",
+                    name: params.name,
+                  },
+                  null,
+                  2,
+                ),
+              },
+            ],
           }
         }
 

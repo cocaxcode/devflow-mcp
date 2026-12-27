@@ -36,7 +36,23 @@ const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, encodi
 const bareRev = (bare: string, ref: string) => execFileSync('git', ['--git-dir', bare, 'rev-parse', ref], { encoding: 'utf8' }).trim()
 
 function baseProject(overrides: Partial<ProjectConfig> = {}): ProjectConfig {
-  return { name: 'test', paths: [repo], baseBranch: 'main', jiraUrl: 'https://jira.example.test', jiraType: 'cloud', jiraApiVersion: '3', jiraProjectKey: 'TT', jiraAuth: { type: 'cloud', email: 'a@b.c', apiToken: 'tok' }, gitProvider: 'github', gitAuth: { token: 'ghtoken' }, repoOwner: 'acme', repoName: 'app', createdAt: '', updatedAt: '', ...overrides }
+  return {
+    name: 'test',
+    paths: [repo],
+    baseBranch: 'main',
+    jiraUrl: 'https://jira.example.test',
+    jiraType: 'cloud',
+    jiraApiVersion: '3',
+    jiraProjectKey: 'TT',
+    jiraAuth: { type: 'cloud', email: 'a@b.c', apiToken: 'tok' },
+    gitProvider: 'github',
+    gitAuth: { token: 'ghtoken' },
+    repoOwner: 'acme',
+    repoName: 'app',
+    createdAt: '',
+    updatedAt: '',
+    ...overrides,
+  }
 }
 
 async function setup(overrides: Partial<ProjectConfig> = {}) {
@@ -145,7 +161,10 @@ describe('fix: GitHub finds PRs opened from forks', () => {
   it('falls back to matching head.ref when owner:branch finds nothing', async () => {
     mockFetch([
       { url: /head=acme%3Afeat%2Fx/, body: [] },
-      { url: /pulls\?state=open/, body: [{ number: 7, html_url: 'u', title: 't', state: 'open', head: { ref: 'feat/x', sha: 's' }, base: { ref: 'main' } }] },
+      {
+        url: /pulls\?state=open/,
+        body: [{ number: 7, html_url: 'u', title: 't', state: 'open', head: { ref: 'feat/x', sha: 's' }, base: { ref: 'main' } }],
+      },
     ])
     const pr = await new GitHubClient('t', 'acme', 'app').findPullRequest('feat/x')
     expect(pr?.number).toBe(7)
@@ -265,7 +284,26 @@ describe('df_assign requires confirmation', () => {
   it('preview does not write; confirm assigns', async () => {
     await setup()
     const calls = mockFetch([
-      { method: 'GET', url: /issue\/TT-1$/, body: { key: 'TT-1', fields: { summary: 's', status: { name: 'To Do', id: '1' }, priority: { name: 'M', id: '3' }, assignee: null, reporter: { displayName: 'r' }, labels: [], components: [], subtasks: [], comment: { comments: [] }, created: '', updated: '' } } },
+      {
+        method: 'GET',
+        url: /issue\/TT-1$/,
+        body: {
+          key: 'TT-1',
+          fields: {
+            summary: 's',
+            status: { name: 'To Do', id: '1' },
+            priority: { name: 'M', id: '3' },
+            assignee: null,
+            reporter: { displayName: 'r' },
+            labels: [],
+            components: [],
+            subtasks: [],
+            comment: { comments: [] },
+            created: '',
+            updated: '',
+          },
+        },
+      },
       { method: 'GET', url: /myself/, body: { accountId: 'me', displayName: 'Me' } },
       { method: 'PUT', url: /assignee/ },
     ])
@@ -298,7 +336,18 @@ describe('df_pr', () => {
     git('branch', 'develop', 'origin/develop', '--no-track')
     const calls = mockFetch([
       { method: 'GET', url: /pulls\?/, body: [] },
-      { method: 'POST', url: /\/pulls$/, body: { number: 12, html_url: 'https://gh/pr/12', title: 'TT-8: Login', state: 'open', head: { ref: 'x', sha: 's' }, base: { ref: 'develop' } } },
+      {
+        method: 'POST',
+        url: /\/pulls$/,
+        body: {
+          number: 12,
+          html_url: 'https://gh/pr/12',
+          title: 'TT-8: Login',
+          state: 'open',
+          head: { ref: 'x', sha: 's' },
+          base: { ref: 'develop' },
+        },
+      },
       { method: 'POST', url: /requested_reviewers/, body: {} },
       { method: 'POST', url: /labels/, status: 422, body: { message: 'bad label' } },
     ])
@@ -308,7 +357,14 @@ describe('df_pr', () => {
     expect(p.title).toBe('TT-8: Login')
     expect(p.base).toBe('develop')
     expect(calls.some((c) => c.method === 'POST')).toBe(false)
-    const created = await callTool(ctx.client, 'df_pr', { title: 'Login', base: 'develop', draft: true, reviewers: ['ana'], labels: ['x'], confirm: true })
+    const created = await callTool(ctx.client, 'df_pr', {
+      title: 'Login',
+      base: 'develop',
+      draft: true,
+      reviewers: ['ana'],
+      labels: ['x'],
+      confirm: true,
+    })
     const c = JSON.parse(created.text)
     expect(c.success).toBe(true)
     expect(c.warnings.join(' ')).toContain('etiquetas')
@@ -325,7 +381,14 @@ describe('GitLab MR options and status', () => {
       { url: /users\?username=ghost/, body: [] },
       { method: 'POST', url: /merge_requests$/, body: { web_url: 'u', iid: 3, title: 'Draft: X', state: 'opened' } },
     ])
-    const r = await new GitLabClient('t', 'https://gitlab.example.test', 1).createPullRequest({ title: 'X', head: 'h', base: 'main', draft: true, labels: ['a', 'b'], reviewers: ['ana', 'ghost'] })
+    const r = await new GitLabClient('t', 'https://gitlab.example.test', 1).createPullRequest({
+      title: 'X',
+      head: 'h',
+      base: 'main',
+      draft: true,
+      labels: ['a', 'b'],
+      reviewers: ['ana', 'ghost'],
+    })
     const body = JSON.parse(calls.find((c) => c.method === 'POST')!.init.body as string)
     expect(body).toMatchObject({ title: 'Draft: X', labels: 'a,b', reviewer_ids: [42] })
     expect(r.warnings?.[0]).toContain('ghost')
@@ -334,7 +397,20 @@ describe('GitLab MR options and status', () => {
     mockFetch([
       { url: /merge_requests\?.*state=opened/, body: [{ iid: 3 }] },
       { url: /merge_requests\/3\/approvals/, body: { approved_by: [{ user: { username: 'ana' } }] } },
-      { url: /merge_requests\/3$/, body: { web_url: 'u', iid: 3, title: 'T', state: 'opened', draft: false, source_branch: 'h', target_branch: 'main', detailed_merge_status: 'mergeable', head_pipeline: { status: 'failed' } } },
+      {
+        url: /merge_requests\/3$/,
+        body: {
+          web_url: 'u',
+          iid: 3,
+          title: 'T',
+          state: 'opened',
+          draft: false,
+          source_branch: 'h',
+          target_branch: 'main',
+          detailed_merge_status: 'mergeable',
+          head_pipeline: { status: 'failed' },
+        },
+      },
     ])
     const s = await new GitLabClient('t', 'https://gitlab.example.test', 1).getPullRequestStatus('h')
     expect(s).toMatchObject({ number: 3, checks: { state: 'failure' }, reviews: { approvals: ['ana'] }, mergeable: 'mergeable' })
@@ -345,12 +421,37 @@ describe('df_pr_status (GitHub)', () => {
   it('aggregates check runs, commit statuses and latest review per user', async () => {
     await setup()
     git('switch', '-c', 'feat/TT-2-x')
-    const pr = { number: 5, html_url: 'u', title: 'T', state: 'open', draft: false, merged: false, mergeable_state: 'clean', head: { ref: 'feat/TT-2-x', sha: 'abc' }, base: { ref: 'main' } }
+    const pr = {
+      number: 5,
+      html_url: 'u',
+      title: 'T',
+      state: 'open',
+      draft: false,
+      merged: false,
+      mergeable_state: 'clean',
+      head: { ref: 'feat/TT-2-x', sha: 'abc' },
+      base: { ref: 'main' },
+    }
     mockFetch([
       { url: /pulls\?head=/, body: [pr] },
-      { url: /pulls\/5\/reviews/, body: [{ user: { login: 'ana' }, state: 'CHANGES_REQUESTED' }, { user: { login: 'ana' }, state: 'APPROVED' }, { user: { login: 'bo' }, state: 'COMMENTED' }] },
+      {
+        url: /pulls\/5\/reviews/,
+        body: [
+          { user: { login: 'ana' }, state: 'CHANGES_REQUESTED' },
+          { user: { login: 'ana' }, state: 'APPROVED' },
+          { user: { login: 'bo' }, state: 'COMMENTED' },
+        ],
+      },
       { url: /pulls\/5$/, body: pr },
-      { url: /check-runs/, body: { check_runs: [{ name: 'ci', status: 'completed', conclusion: 'success' }, { name: 'lint', status: 'in_progress', conclusion: null }] } },
+      {
+        url: /check-runs/,
+        body: {
+          check_runs: [
+            { name: 'ci', status: 'completed', conclusion: 'success' },
+            { name: 'lint', status: 'in_progress', conclusion: null },
+          ],
+        },
+      },
       { url: /commits\/abc\/status/, body: { statuses: [] } },
     ])
     const r = JSON.parse((await callTool(ctx.client, 'df_pr_status')).text)
@@ -367,11 +468,35 @@ describe('df_status', () => {
     git('commit', '--allow-empty', '-m', 'one')
     writeFileSync(join(repo, 'dirty.txt'), 'x')
     mockFetch([
-      { url: /issue\/TT-4$/, body: { key: 'TT-4', fields: { summary: 'Thing', status: { name: 'En curso', id: '3' }, priority: { name: 'M', id: '3' }, assignee: { accountId: 'me', displayName: 'Me' }, reporter: { displayName: 'r' }, labels: [], components: [], subtasks: [], comment: { comments: [] }, created: '', updated: '' } } },
+      {
+        url: /issue\/TT-4$/,
+        body: {
+          key: 'TT-4',
+          fields: {
+            summary: 'Thing',
+            status: { name: 'En curso', id: '3' },
+            priority: { name: 'M', id: '3' },
+            assignee: { accountId: 'me', displayName: 'Me' },
+            reporter: { displayName: 'r' },
+            labels: [],
+            components: [],
+            subtasks: [],
+            comment: { comments: [] },
+            created: '',
+            updated: '',
+          },
+        },
+      },
       { url: /api\.github\.com/, status: 500 },
     ])
     const r = JSON.parse((await callTool(ctx.client, 'df_status')).text)
-    expect(r).toMatchObject({ branch: 'feat/TT-4-thing', issueKey: 'TT-4', jira: { status: 'En curso', summary: 'Thing' }, branchOnRemote: false, base: { branch: 'main', ahead: 1, behind: 0 } })
+    expect(r).toMatchObject({
+      branch: 'feat/TT-4-thing',
+      issueKey: 'TT-4',
+      jira: { status: 'En curso', summary: 'Thing' },
+      branchOnRemote: false,
+      base: { branch: 'main', ahead: 1, behind: 0 },
+    })
     expect(r.uncommittedFiles).toEqual(['?? dirty.txt'])
     expect(r.commitsToPush).toHaveLength(1)
     expect(r.pr.error).toContain('500')
@@ -428,7 +553,10 @@ describe('df_worklog', () => {
     const p = JSON.parse((await callTool(ctx.client, 'df_worklog', { time: '1h 30m', comment: 'pairing' })).text)
     expect(p).toMatchObject({ preview: true, issueKey: 'TT-9', timeSpentSeconds: 5400 })
     expect(calls).toHaveLength(0)
-    const r = JSON.parse((await callTool(ctx.client, 'df_worklog', { time: '1h 30m', comment: 'pairing', started: '2026-12-01T09:00:00Z', confirm: true })).text)
+    const r = JSON.parse(
+      (await callTool(ctx.client, 'df_worklog', { time: '1h 30m', comment: 'pairing', started: '2026-12-01T09:00:00Z', confirm: true }))
+        .text,
+    )
     expect(r).toMatchObject({ success: true, worklogId: '100' })
     const body = JSON.parse(calls[0].init.body as string)
     expect(body.timeSpentSeconds).toBe(5400)
@@ -470,7 +598,16 @@ describe('df_finish', () => {
     git('push', 'origin', 'main')
     git('reset', '--hard', 'HEAD~1')
     git('switch', 'feat/TT-10-done')
-    const pr = { number: 9, html_url: 'u', title: 'T', state: 'closed', merged: true, merged_at: 'x', head: { ref: 'feat/TT-10-done', sha: 'abc' }, base: { ref: 'main' } }
+    const pr = {
+      number: 9,
+      html_url: 'u',
+      title: 'T',
+      state: 'closed',
+      merged: true,
+      merged_at: 'x',
+      head: { ref: 'feat/TT-10-done', sha: 'abc' },
+      base: { ref: 'main' },
+    }
     mockFetch([
       { url: /pulls\?head=.*state=open/, body: [] },
       { url: /pulls\?state=open/, body: [] },
@@ -488,7 +625,9 @@ describe('df_finish', () => {
 
 describe('default flows', () => {
   it('fresh installs get start-task, pr-ready and finish-task', async () => {
-    const names = JSON.parse((await callTool(ctx.client, 'df_flow_list')).text).map((f: { name: string }) => f.name).sort()
+    const names = JSON.parse((await callTool(ctx.client, 'df_flow_list')).text)
+      .map((f: { name: string }) => f.name)
+      .sort()
     expect(names).toEqual(['finish-task', 'pr-ready', 'start-task'])
   })
   it('existing installs receive new flows once and deleted ones stay deleted', async () => {
@@ -506,7 +645,11 @@ describe('default flows', () => {
     }
   })
   it('flows can reference the new tools', async () => {
-    const r = await callTool(ctx.client, 'df_flow_create', { name: 'x', trigger: 't', steps: [{ tool: 'df_status' }, { tool: 'df_commit' }, { tool: 'df_worklog' }, { tool: 'df_finish' }, { tool: 'df_pr_status' }] })
+    const r = await callTool(ctx.client, 'df_flow_create', {
+      name: 'x',
+      trigger: 't',
+      steps: [{ tool: 'df_status' }, { tool: 'df_commit' }, { tool: 'df_worklog' }, { tool: 'df_finish' }, { tool: 'df_pr_status' }],
+    })
     expect(r.isError, r.text).not.toBe(true)
   })
 })
@@ -514,11 +657,17 @@ describe('default flows', () => {
 describe('rules are enforced', () => {
   beforeEach(() => setup())
   it('declarative branch rule blocks df_branch', async () => {
-    const created = await callTool(ctx.client, 'df_rule_create', { name: 'no-hotfix', description: 'No se crean hotfix desde el asistente', scope: 'git', action: 'block', match: { tools: ['df_branch'], branch: '^hotfix/' } })
+    const created = await callTool(ctx.client, 'df_rule_create', {
+      name: 'no-hotfix',
+      description: 'No se crean hotfix desde el asistente',
+      scope: 'git',
+      action: 'block',
+      match: { tools: ['df_branch'], branch: '^hotfix/' },
+    })
     expect(JSON.parse(created.text).enforcement).toBe('enforced')
     const r = await callTool(ctx.client, 'df_branch', { issueKey: 'TT-1', type: 'hotfix', description: 'x', confirm: true })
     expect(r.isError).toBe(true)
-    expect(r.text).toContain("no-hotfix")
+    expect(r.text).toContain('no-hotfix')
     const ok = await callTool(ctx.client, 'df_branch', { issueKey: 'TT-1', type: 'fix', description: 'x', confirm: true })
     expect(ok.isError, ok.text).not.toBe(true)
   })
@@ -533,14 +682,31 @@ describe('rules are enforced', () => {
   })
   it('targetStatus rule blocks a Jira transition', async () => {
     await setup({ ruleOverrides: { 'only-own-issues': false } })
-    await callTool(ctx.client, 'df_rule_project_add', { name: 'no-qa', description: 'QA lo mueve el equipo de QA', scope: 'jira', action: 'block', match: { targetStatus: '^qa' } })
-    mockFetch([{ url: /transitions/, body: { transitions: [{ id: '5', name: 'To QA', to: { id: '9', name: 'QA', statusCategory: { key: 'indeterminate' } } }] } }])
+    await callTool(ctx.client, 'df_rule_project_add', {
+      name: 'no-qa',
+      description: 'QA lo mueve el equipo de QA',
+      scope: 'jira',
+      action: 'block',
+      match: { targetStatus: '^qa' },
+    })
+    mockFetch([
+      {
+        url: /transitions/,
+        body: { transitions: [{ id: '5', name: 'To QA', to: { id: '9', name: 'QA', statusCategory: { key: 'indeterminate' } } }] },
+      },
+    ])
     const r = await callTool(ctx.client, 'df_transition', { issueKey: 'TT-1', transitionId: '5' })
     expect(r.isError).toBe(true)
     expect(r.text).toContain('no-qa')
   })
   it('rejects invalid patterns and lists advisory rules as such', async () => {
-    const bad = await callTool(ctx.client, 'df_rule_create', { name: 'bad', description: 'd', scope: 'git', action: 'block', match: { branch: '(' } })
+    const bad = await callTool(ctx.client, 'df_rule_create', {
+      name: 'bad',
+      description: 'd',
+      scope: 'git',
+      action: 'block',
+      match: { branch: '(' },
+    })
     expect(bad.isError).toBe(true)
     await callTool(ctx.client, 'df_rule_create', { name: 'guide', description: 'solo guia', scope: 'git', action: 'warn' })
     const list = JSON.parse((await callTool(ctx.client, 'df_rule_list')).text) as Array<{ name: string; enforcement: string }>
@@ -559,21 +725,58 @@ describe('project setup options', () => {
       { url: /serverInfo/, body: { deploymentType: 'Cloud' } },
       { url: /myself/, body: { accountId: 'me', displayName: 'Me' } },
     ])
-    const r = await callTool(ctx.client, 'df_project_setup', { name: 'ghe', jiraUrl: 'https://jira.example.test', jiraProjectKey: 'TT', jiraEmail: 'a@b.c', jiraToken: 'env:DF_NOT_STORED_PLAIN', gitToken: 'env:DF_GH', path: link, gitRemote: 'gh', branchTemplate: '{type}/{key}_{desc}' })
+    const r = await callTool(ctx.client, 'df_project_setup', {
+      name: 'ghe',
+      jiraUrl: 'https://jira.example.test',
+      jiraProjectKey: 'TT',
+      jiraEmail: 'a@b.c',
+      jiraToken: 'env:DF_NOT_STORED_PLAIN',
+      gitToken: 'env:DF_GH',
+      path: link,
+      gitRemote: 'gh',
+      branchTemplate: '{type}/{key}_{desc}',
+    })
     // env var is missing -> setup must fail before storing anything
     expect(r.isError).toBe(true)
     expect(r.text).toContain('DF_NOT_STORED_PLAIN')
     vi.stubEnv('DF_NOT_STORED_PLAIN', 'x')
-    const r2 = await callTool(ctx.client, 'df_project_setup', { name: 'ghe', jiraUrl: 'https://jira.example.test', jiraProjectKey: 'TT', jiraEmail: 'a@b.c', jiraToken: 'env:DF_NOT_STORED_PLAIN', gitToken: 'env:DF_GH', path: link, gitRemote: 'gh', branchTemplate: '{type}/{key}_{desc}' })
+    const r2 = await callTool(ctx.client, 'df_project_setup', {
+      name: 'ghe',
+      jiraUrl: 'https://jira.example.test',
+      jiraProjectKey: 'TT',
+      jiraEmail: 'a@b.c',
+      jiraToken: 'env:DF_NOT_STORED_PLAIN',
+      gitToken: 'env:DF_GH',
+      path: link,
+      gitRemote: 'gh',
+      branchTemplate: '{type}/{key}_{desc}',
+    })
     expect(r2.isError, r2.text).not.toBe(true)
     const saved = (await new Storage(ctx.tempDir).getProject('ghe'))!
-    expect(saved).toMatchObject({ gitProvider: 'github', gitProviderUrl: 'https://github.acme.com', gitRemote: 'gh', branchTemplate: '{type}/{key}_{desc}', paths: [realpathSync(repo)], repoOwner: 'team', repoName: 'app', baseBranch: 'main' })
+    expect(saved).toMatchObject({
+      gitProvider: 'github',
+      gitProviderUrl: 'https://github.acme.com',
+      gitRemote: 'gh',
+      branchTemplate: '{type}/{key}_{desc}',
+      paths: [realpathSync(repo)],
+      repoOwner: 'team',
+      repoName: 'app',
+      baseBranch: 'main',
+    })
     expect(saved.jiraAuth).toMatchObject({ apiToken: 'env:DF_NOT_STORED_PLAIN' })
     expect(saved.gitAuth.token).toBe('env:DF_GH')
   })
   it('rejects relative or missing paths', async () => {
     for (const path of ['relative/dir', join(ctx.tempDir, 'nope')]) {
-      const r = await callTool(ctx.client, 'df_project_setup', { name: 'p', jiraUrl: 'https://j.example.test', jiraProjectKey: 'TT', jiraEmail: 'a', jiraToken: 'b', gitToken: 'c', path })
+      const r = await callTool(ctx.client, 'df_project_setup', {
+        name: 'p',
+        jiraUrl: 'https://j.example.test',
+        jiraProjectKey: 'TT',
+        jiraEmail: 'a',
+        jiraToken: 'b',
+        gitToken: 'c',
+        path,
+      })
       expect(r.isError, path).toBe(true)
     }
   })

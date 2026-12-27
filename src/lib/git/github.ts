@@ -52,12 +52,14 @@ export class GitHubClient implements GitProviderClient {
     })
     const warnings: string[] = []
     if (params.reviewers?.length) {
-      await this.request('POST', `${this.repoPath}/pulls/${res.number}/requested_reviewers`, { reviewers: params.reviewers })
-        .catch((err) => warnings.push(`No se pudieron pedir revisores: ${err instanceof Error ? err.message : String(err)}`))
+      await this.request('POST', `${this.repoPath}/pulls/${res.number}/requested_reviewers`, { reviewers: params.reviewers }).catch((err) =>
+        warnings.push(`No se pudieron pedir revisores: ${err instanceof Error ? err.message : String(err)}`),
+      )
     }
     if (params.labels?.length) {
-      await this.request('POST', `${this.repoPath}/issues/${res.number}/labels`, { labels: params.labels })
-        .catch((err) => warnings.push(`No se pudieron poner etiquetas: ${err instanceof Error ? err.message : String(err)}`))
+      await this.request('POST', `${this.repoPath}/issues/${res.number}/labels`, { labels: params.labels }).catch((err) =>
+        warnings.push(`No se pudieron poner etiquetas: ${err instanceof Error ? err.message : String(err)}`),
+      )
     }
     return {
       provider: 'github',
@@ -95,12 +97,21 @@ export class GitHubClient implements GitProviderClient {
     const pr = await this.request<GitHubPRResponse>('GET', `${this.repoPath}/pulls/${found.number}`)
     const sha = encodeURIComponent(pr.head.sha)
     const [runs, combined, reviews] = await Promise.all([
-      this.request<{ check_runs: Array<{ name: string; status: string; conclusion: string | null }> }>('GET', `${this.repoPath}/commits/${sha}/check-runs?per_page=100`),
+      this.request<{ check_runs: Array<{ name: string; status: string; conclusion: string | null }> }>(
+        'GET',
+        `${this.repoPath}/commits/${sha}/check-runs?per_page=100`,
+      ),
       this.request<{ statuses: Array<{ context: string; state: string }> }>('GET', `${this.repoPath}/commits/${sha}/status`),
-      this.request<Array<{ user: { login: string } | null; state: string }>>('GET', `${this.repoPath}/pulls/${pr.number}/reviews?per_page=100`),
+      this.request<Array<{ user: { login: string } | null; state: string }>>(
+        'GET',
+        `${this.repoPath}/pulls/${pr.number}/reviews?per_page=100`,
+      ),
     ])
     const details = [
-      ...(runs?.check_runs ?? []).map((r) => ({ name: r.name, status: r.status === 'completed' ? (r.conclusion ?? 'neutral') : 'pending' })),
+      ...(runs?.check_runs ?? []).map((r) => ({
+        name: r.name,
+        status: r.status === 'completed' ? (r.conclusion ?? 'neutral') : 'pending',
+      })),
       ...(combined?.statuses ?? []).map((s) => ({ name: s.context, status: s.state })),
     ]
     const latest = new Map<string, string>()
@@ -165,7 +176,7 @@ export class GitHubClient implements GitProviderClient {
         throw new Error(`Repositorio o recurso no encontrado: ${this.owner}/${this.repo}`)
       }
       if (res.status === 422) {
-        const error = await res.json().catch(() => ({})) as Record<string, unknown>
+        const error = (await res.json().catch(() => ({}))) as Record<string, unknown>
         const msg = (error.errors as Array<{ message: string }>)?.[0]?.message ?? (error.message as string) ?? 'Validacion fallida'
         throw new Error(`GitHub: ${msg}`)
       }

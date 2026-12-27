@@ -53,7 +53,12 @@ export function applyRule(outcome: RuleOutcome, rule: Rule, message: string): vo
 }
 
 /** Evaluates custom (non built-in) declarative rules. Rules without `match` are advisory only. */
-export async function evaluateCustomRules(storage: Storage, projectName: string, scope: 'git' | 'jira', ctx: RuleContext): Promise<RuleOutcome> {
+export async function evaluateCustomRules(
+  storage: Storage,
+  projectName: string,
+  scope: 'git' | 'jira',
+  ctx: RuleContext,
+): Promise<RuleOutcome> {
   const outcome: RuleOutcome = { blocked: null, warnings: [] }
   const rules = await storage.getActiveRules(scope, projectName)
   for (const rule of rules) {

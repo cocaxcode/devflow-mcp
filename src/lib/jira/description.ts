@@ -15,13 +15,24 @@ export function descriptionRevision(raw: unknown): string {
 
 export function editDescription(raw: unknown, operations: DescriptionEdit[]): unknown {
   let result = structuredClone(raw)
-  if (typeof result !== 'string' && (!result || typeof result !== 'object' || !('type' in result) || result.type !== 'doc' || !('version' in result) || result.version !== 1 || !('content' in result) || !Array.isArray(result.content))) {
+  if (
+    typeof result !== 'string' &&
+    (!result ||
+      typeof result !== 'object' ||
+      !('type' in result) ||
+      result.type !== 'doc' ||
+      !('version' in result) ||
+      result.version !== 1 ||
+      !('content' in result) ||
+      !Array.isArray(result.content))
+  ) {
     throw new Error('Descripcion vacia o ADF invalido; no se puede editar parcialmente')
   }
   for (const operation of operations) {
     if (operation.op === 'setChecklistState') {
       if (typeof result !== 'string') throw new Error('setChecklistState requiere descripcion Server de texto')
-      if (!operation.text.trim() || /[\r\n]/.test(operation.text) || operation.text !== operation.text.trim()) throw new Error('El texto del check debe ser una linea no vacia sin espacios exteriores')
+      if (!operation.text.trim() || /[\r\n]/.test(operation.text) || operation.text !== operation.text.trim())
+        throw new Error('El texto del check debe ser una linea no vacia sin espacios exteriores')
       const matches: number[] = []
       const linePattern = /^(?:[\t ]*\*+[\t ]+|[\t ]*)\[([ xX])\][\t ]+([^\r\n]*?)[\t ]*$/gm
       for (const match of result.matchAll(linePattern)) {
@@ -45,11 +56,25 @@ export function editDescription(raw: unknown, operations: DescriptionEdit[]): un
       if (!operation.path.length) throw new Error('No se puede eliminar la raiz ADF')
       let parent: unknown = result
       for (const index of operation.path.slice(0, -1)) {
-        if (!parent || typeof parent !== 'object' || !('content' in parent) || !Array.isArray(parent.content) || index >= parent.content.length) throw new Error('Ruta ADF inexistente')
+        if (
+          !parent ||
+          typeof parent !== 'object' ||
+          !('content' in parent) ||
+          !Array.isArray(parent.content) ||
+          index >= parent.content.length
+        )
+          throw new Error('Ruta ADF inexistente')
         parent = parent.content[index]
       }
       const index = operation.path[operation.path.length - 1]
-      if (!parent || typeof parent !== 'object' || !('content' in parent) || !Array.isArray(parent.content) || index >= parent.content.length) throw new Error('Ruta ADF inexistente')
+      if (
+        !parent ||
+        typeof parent !== 'object' ||
+        !('content' in parent) ||
+        !Array.isArray(parent.content) ||
+        index >= parent.content.length
+      )
+        throw new Error('Ruta ADF inexistente')
       parent.content.splice(index, 1)
       continue
     }
@@ -65,7 +90,8 @@ export function editDescription(raw: unknown, operations: DescriptionEdit[]): un
       if (!('content' in node) && node.type === 'paragraph' && operation.index === 0) {
         ;(node as Record<string, unknown>).content = []
       }
-      if (!('content' in node) || !Array.isArray(node.content) || operation.index > node.content.length) throw new Error('Destino o indice ADF invalido')
+      if (!('content' in node) || !Array.isArray(node.content) || operation.index > node.content.length)
+        throw new Error('Destino o indice ADF invalido')
       node.content.splice(operation.index, 0, structuredClone(operation.node))
     } else if (operation.op === 'replaceText') {
       if (node.type !== 'text') throw new Error('La ruta debe apuntar a un nodo ADF text')

@@ -49,12 +49,15 @@ CREDENCIALES — REGLA CRITICA:
 - Los tokens y API keys son secretos que solo el usuario conoce. Siempre pide que los proporcione.`
 
 export function createServer(storageDir?: string): McpServer {
-  const server = new McpServer({
-    name: 'devflow-mcp',
-    version: VERSION,
-  }, {
-    instructions: INSTRUCTIONS,
-  })
+  const server = new McpServer(
+    {
+      name: 'devflow-mcp',
+      version: VERSION,
+    },
+    {
+      instructions: INSTRUCTIONS,
+    },
+  )
 
   const storage = new Storage(storageDir)
 

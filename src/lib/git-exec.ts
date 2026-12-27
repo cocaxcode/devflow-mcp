@@ -60,9 +60,7 @@ export async function getWorkingDirStatus(cwd?: string): Promise<WorkingDirStatu
 export async function getCommitsToPush(remote: string, branch: string, cwd?: string): Promise<string[]> {
   const remoteRef = `refs/remotes/${remote}/${branch}`
   const exists = await gitExecRaw(['rev-parse', '--verify', '-q', remoteRef], cwd)
-  const args = exists.code === 0
-    ? ['log', '--oneline', `${remoteRef}..HEAD`]
-    : ['log', '--oneline', 'HEAD', '--not', `--remotes=${remote}`]
+  const args = exists.code === 0 ? ['log', '--oneline', `${remoteRef}..HEAD`] : ['log', '--oneline', 'HEAD', '--not', `--remotes=${remote}`]
   const output = await gitExec(args, cwd)
   return output ? output.split('\n').filter(Boolean) : []
 }

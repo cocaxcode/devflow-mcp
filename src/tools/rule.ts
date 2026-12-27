@@ -4,11 +4,14 @@ import type { Storage } from '../lib/storage.js'
 import type { Rule } from '../lib/types.js'
 import { BUILTIN_RULES, validateRuleMatch } from '../lib/rules.js'
 
-const matchSchema = z.object({
-  tools: z.array(z.string()).optional().describe('Tools a los que aplica (ej: ["df_push", "df_branch"])'),
-  branch: z.string().optional().describe('Regex sobre la rama implicada (ej: "^(?!(feat|fix|chore)/)" para exigir prefijo)'),
-  targetStatus: z.string().optional().describe('Regex (sin mayusculas/minusculas) sobre el estado destino de Jira'),
-}).optional().describe('Condicion que hace la regla ejecutable por el servidor. Sin match la regla es solo una guia para la IA.')
+const matchSchema = z
+  .object({
+    tools: z.array(z.string()).optional().describe('Tools a los que aplica (ej: ["df_push", "df_branch"])'),
+    branch: z.string().optional().describe('Regex sobre la rama implicada (ej: "^(?!(feat|fix|chore)/)" para exigir prefijo)'),
+    targetStatus: z.string().optional().describe('Regex (sin mayusculas/minusculas) sobre el estado destino de Jira'),
+  })
+  .optional()
+  .describe('Condicion que hace la regla ejecutable por el servidor. Sin match la regla es solo una guia para la IA.')
 
 function enforcement(rule: Rule): 'builtin' | 'enforced' | 'advisory' {
   if ((BUILTIN_RULES as readonly string[]).includes(rule.name)) return 'builtin'
@@ -34,10 +37,12 @@ export function registerRuleTools(server: McpServer, storage: Storage): void {
         if (existing) {
           return {
             isError: true,
-            content: [{
-              type: 'text' as const,
-              text: `Error: La regla '${params.name}' ya existe. Usa df_rule_update para modificarla.`,
-            }],
+            content: [
+              {
+                type: 'text' as const,
+                text: `Error: La regla '${params.name}' ya existe. Usa df_rule_update para modificarla.`,
+              },
+            ],
           }
         }
 
@@ -56,10 +61,12 @@ export function registerRuleTools(server: McpServer, storage: Storage): void {
         await storage.saveRule(rule)
 
         return {
-          content: [{
-            type: 'text' as const,
-            text: JSON.stringify({ message: `Regla '${params.name}' creada y activada`, enforcement: enforcement(rule), rule }, null, 2),
-          }],
+          content: [
+            {
+              type: 'text' as const,
+              text: JSON.stringify({ message: `Regla '${params.name}' creada y activada`, enforcement: enforcement(rule), rule }, null, 2),
+            },
+          ],
         }
       } catch (err) {
         return {
@@ -71,41 +78,36 @@ export function registerRuleTools(server: McpServer, storage: Storage): void {
   )
 
   // ── df_rule_list ──
-  server.tool(
-    'df_rule_list',
-    'Listar todas las reglas configuradas con su estado (activada/desactivada).',
-    {},
-    async () => {
-      try {
-        const rules = await storage.listRules()
+  server.tool('df_rule_list', 'Listar todas las reglas configuradas con su estado (activada/desactivada).', {}, async () => {
+    try {
+      const rules = await storage.listRules()
 
-        if (rules.length === 0) {
-          return {
-            content: [{ type: 'text' as const, text: 'No hay reglas configuradas.' }],
-          }
-        }
-
-        const list = rules.map((r) => ({
-          name: r.name,
-          description: r.description,
-          enabled: r.enabled,
-          scope: r.scope,
-          action: r.action,
-          enforcement: enforcement(r),
-          ...(r.match ? { match: r.match } : {}),
-        }))
-
+      if (rules.length === 0) {
         return {
-          content: [{ type: 'text' as const, text: JSON.stringify(list, null, 2) }],
-        }
-      } catch (err) {
-        return {
-          isError: true,
-          content: [{ type: 'text' as const, text: `Error: ${err instanceof Error ? err.message : String(err)}` }],
+          content: [{ type: 'text' as const, text: 'No hay reglas configuradas.' }],
         }
       }
-    },
-  )
+
+      const list = rules.map((r) => ({
+        name: r.name,
+        description: r.description,
+        enabled: r.enabled,
+        scope: r.scope,
+        action: r.action,
+        enforcement: enforcement(r),
+        ...(r.match ? { match: r.match } : {}),
+      }))
+
+      return {
+        content: [{ type: 'text' as const, text: JSON.stringify(list, null, 2) }],
+      }
+    } catch (err) {
+      return {
+        isError: true,
+        content: [{ type: 'text' as const, text: `Error: ${err instanceof Error ? err.message : String(err)}` }],
+      }
+    }
+  })
 
   // ── df_rule_get ──
   server.tool(
@@ -171,10 +173,12 @@ export function registerRuleTools(server: McpServer, storage: Storage): void {
         await storage.saveRule(rule)
 
         return {
-          content: [{
-            type: 'text' as const,
-            text: JSON.stringify({ message: `Regla '${params.name}' actualizada`, rule }, null, 2),
-          }],
+          content: [
+            {
+              type: 'text' as const,
+              text: JSON.stringify({ message: `Regla '${params.name}' actualizada`, rule }, null, 2),
+            },
+          ],
         }
       } catch (err) {
         return {
@@ -209,10 +213,12 @@ export function registerRuleTools(server: McpServer, storage: Storage): void {
 
         const status = params.enabled ? 'activada' : 'desactivada'
         return {
-          content: [{
-            type: 'text' as const,
-            text: JSON.stringify({ message: `Regla '${params.name}' ${status}`, rule }, null, 2),
-          }],
+          content: [
+            {
+              type: 'text' as const,
+              text: JSON.stringify({ message: `Regla '${params.name}' ${status}`, rule }, null, 2),
+            },
+          ],
         }
       } catch (err) {
         return {
@@ -273,15 +279,21 @@ export function registerRuleTools(server: McpServer, storage: Storage): void {
 
         const status = params.enabled ? 'activada' : 'desactivada'
         return {
-          content: [{
-            type: 'text' as const,
-            text: JSON.stringify({
-              message: `Regla '${params.ruleName}' ${status} para proyecto '${config.name}'`,
-              project: config.name,
-              rule: params.ruleName,
-              enabled: params.enabled,
-            }, null, 2),
-          }],
+          content: [
+            {
+              type: 'text' as const,
+              text: JSON.stringify(
+                {
+                  message: `Regla '${params.ruleName}' ${status} para proyecto '${config.name}'`,
+                  project: config.name,
+                  rule: params.ruleName,
+                  enabled: params.enabled,
+                },
+                null,
+                2,
+              ),
+            },
+          ],
         }
       } catch (err) {
         return {
@@ -335,13 +347,19 @@ export function registerRuleTools(server: McpServer, storage: Storage): void {
         await storage.saveProject(config)
 
         return {
-          content: [{
-            type: 'text' as const,
-            text: JSON.stringify({
-              message: `Regla '${params.name}' añadida al proyecto '${config.name}'`,
-              rule,
-            }, null, 2),
-          }],
+          content: [
+            {
+              type: 'text' as const,
+              text: JSON.stringify(
+                {
+                  message: `Regla '${params.name}' añadida al proyecto '${config.name}'`,
+                  rule,
+                },
+                null,
+                2,
+              ),
+            },
+          ],
         }
       } catch (err) {
         return {

@@ -17,14 +17,15 @@ export function markdownDescription(source: string): {
 } {
   const content: DescriptionNode[] = []
   const tasks = { total: 0, done: 0 }
-  const inline = (text: string): DescriptionNode[] => text ? [{ type: 'text', text }] : []
+  const inline = (text: string): DescriptionNode[] => (text ? [{ type: 'text', text }] : [])
   let fence: { marker: string; length: number } | null = null
   for (const line of source.split(/\r\n|\r|\n/)) {
     const delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
     if (fence || delimiter) {
       content.push({ type: 'paragraph', content: inline(line) })
       if (!fence && delimiter) fence = { marker: delimiter[1][0], length: delimiter[1].length }
-      else if (fence && delimiter && delimiter[1][0] === fence.marker && delimiter[1].length >= fence.length && !delimiter[2].trim()) fence = null
+      else if (fence && delimiter && delimiter[1][0] === fence.marker && delimiter[1].length >= fence.length && !delimiter[2].trim())
+        fence = null
       continue
     }
     const task = /^(?:- )?\[(| |x|X)\][\t ]+(.*)$/.exec(line)

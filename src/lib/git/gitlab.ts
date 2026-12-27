@@ -46,7 +46,10 @@ export class GitLabClient implements GitProviderClient {
     const reviewerIds: number[] = []
     for (const username of params.reviewers ?? []) {
       try {
-        const users = await this.request<Array<{ id: number; username: string }>>('GET', `/api/v4/users?${new URLSearchParams({ username })}`)
+        const users = await this.request<Array<{ id: number; username: string }>>(
+          'GET',
+          `/api/v4/users?${new URLSearchParams({ username })}`,
+        )
         const user = users?.find((u) => u.username === username)
         if (user) reviewerIds.push(user.id)
         else warnings.push(`Revisor no encontrado en GitLab: ${username}`)
@@ -55,18 +58,14 @@ export class GitLabClient implements GitProviderClient {
       }
     }
     const title = params.draft && !/^(draft|wip):/i.test(params.title) ? `Draft: ${params.title}` : params.title
-    const res = await this.request<GitLabMRResponse>(
-      'POST',
-      `/api/v4/projects/${this.projectId}/merge_requests`,
-      {
-        title,
-        description: params.body ?? '',
-        source_branch: params.head,
-        target_branch: params.base,
-        ...(params.labels?.length ? { labels: params.labels.join(',') } : {}),
-        ...(reviewerIds.length ? { reviewer_ids: reviewerIds } : {}),
-      },
-    )
+    const res = await this.request<GitLabMRResponse>('POST', `/api/v4/projects/${this.projectId}/merge_requests`, {
+      title,
+      description: params.body ?? '',
+      source_branch: params.head,
+      target_branch: params.base,
+      ...(params.labels?.length ? { labels: params.labels.join(',') } : {}),
+      ...(reviewerIds.length ? { reviewer_ids: reviewerIds } : {}),
+    })
 
     return {
       provider: 'gitlab',
@@ -79,10 +78,11 @@ export class GitLabClient implements GitProviderClient {
   }
 
   async getPullRequestStatus(head: string): Promise<PullRequestStatus | null> {
-    const list = async (state?: string) => this.request<GitLabMRResponse[]>(
-      'GET',
-      `/api/v4/projects/${this.projectId}/merge_requests?${new URLSearchParams({ source_branch: head, order_by: 'updated_at', ...(state ? { state } : {}) })}`,
-    )
+    const list = async (state?: string) =>
+      this.request<GitLabMRResponse[]>(
+        'GET',
+        `/api/v4/projects/${this.projectId}/merge_requests?${new URLSearchParams({ source_branch: head, order_by: 'updated_at', ...(state ? { state } : {}) })}`,
+      )
     const found = (await list('opened'))?.[0] ?? (await list())?.[0]
     if (!found) return null
     const mr = await this.request<GitLabMRResponse>('GET', `/api/v4/projects/${this.projectId}/merge_requests/${found.iid}`)
@@ -113,10 +113,7 @@ export class GitLabClient implements GitProviderClient {
       state: 'opened',
     })
 
-    const results = await this.request<GitLabMRResponse[]>(
-      'GET',
-      `/api/v4/projects/${this.projectId}/merge_requests?${params}`,
-    )
+    const results = await this.request<GitLabMRResponse[]>('GET', `/api/v4/projects/${this.projectId}/merge_requests?${params}`)
 
     if (!results || results.length === 0) return null
 
@@ -134,12 +131,7 @@ export class GitLabClient implements GitProviderClient {
    * Obtener el project ID de GitLab a partir de owner/repo.
    * Se usa durante df_project_setup.
    */
-  static async getProjectId(
-    token: string,
-    baseUrl: string,
-    owner: string,
-    repo: string,
-  ): Promise<number> {
+  static async getProjectId(token: string, baseUrl: string, owner: string, repo: string): Promise<number> {
     const encodedPath = encodeURIComponent(`${owner}/${repo}`)
     const url = `${secureBaseUrl(baseUrl)}/api/v4/projects/${encodedPath}`
 

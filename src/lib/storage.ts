@@ -86,9 +86,7 @@ export class Storage {
   async listProjects(): Promise<ProjectConfig[]> {
     await this.ensureDir('projects')
     const files = await this.listJsonFiles(this.projectsDir)
-    const projects = await Promise.all(
-      files.map((file) => this.readJson<ProjectConfig>(join(this.projectsDir, file))),
-    )
+    const projects = await Promise.all(files.map((file) => this.readJson<ProjectConfig>(join(this.projectsDir, file))))
     return projects.filter((p): p is ProjectConfig => p !== null)
   }
 
@@ -139,8 +137,8 @@ export class Storage {
     const projectNames = projects.map((p) => p.name).join(', ')
     throw new Error(
       `El directorio actual (${normalizedCwd}) no coincide con ningún proyecto configurado.` +
-      (projectNames ? ` Proyectos disponibles: ${projectNames}.` : '') +
-      ' Navega al directorio del proyecto o usa df_project_setup para configurar uno nuevo.',
+        (projectNames ? ` Proyectos disponibles: ${projectNames}.` : '') +
+        ' Navega al directorio del proyecto o usa df_project_setup para configurar uno nuevo.',
     )
   }
 
@@ -243,9 +241,7 @@ export class Storage {
   async listRules(): Promise<Rule[]> {
     await this.ensureDefaultRules()
     const files = await this.listJsonFiles(this.rulesDir)
-    const rules = await Promise.all(
-      files.map((file) => this.readJson<Rule>(join(this.rulesDir, file))),
-    )
+    const rules = await Promise.all(files.map((file) => this.readJson<Rule>(join(this.rulesDir, file))))
     return rules.filter((r): r is Rule => r !== null)
   }
 

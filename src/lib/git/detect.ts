@@ -39,7 +39,10 @@ export function parseRemoteString(remoteUrl: string): GitRemoteInfo {
   // Detectar provider por host
   // github.com, GitHub Enterprise (github.empresa.com, *.ghe.com) -> GitHub; everything else -> GitLab.
   // df_project_setup accepts an explicit gitProvider when the host name is ambiguous.
-  const hostname = host.replace(/^[^@]*@/, '').replace(/:\d+$/, '').toLowerCase()
+  const hostname = host
+    .replace(/^[^@]*@/, '')
+    .replace(/:\d+$/, '')
+    .toLowerCase()
   const provider: 'github' | 'gitlab' =
     hostname === 'github.com' || /(^|\.)github\./.test(hostname) || hostname.endsWith('.ghe.com') ? 'github' : 'gitlab'
 

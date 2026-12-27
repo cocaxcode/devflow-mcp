@@ -68,7 +68,9 @@ export function registerWorkflowTools(server: McpServer, storage: Storage): void
         const branch = await getCurrentBranch(cwd)
         const porcelain = await gitExec(['status', '--porcelain'], cwd)
         const issueKey = branch ? issueKeyFromBranch(branch, config.jiraProjectKey) : null
-        const onRemote = branch ? (await gitExecRaw(['rev-parse', '--verify', '-q', `refs/remotes/${remote}/${branch}`], cwd)).code === 0 : false
+        const onRemote = branch
+          ? (await gitExecRaw(['rev-parse', '--verify', '-q', `refs/remotes/${remote}/${branch}`], cwd)).code === 0
+          : false
 
         const [jira, pr] = await Promise.all([
           issueKey
@@ -78,10 +80,21 @@ export function registerWorkflowTools(server: McpServer, storage: Storage): void
               )
             : Promise.resolve(null),
           branch && branch !== config.baseBranch
-            ? createGitProviderClient(config).getPullRequestStatus(branch).then(
-                (s) => s && { url: s.url, number: s.number, state: s.state, draft: s.draft, checks: s.checks.state, approvals: s.reviews.approvals, changesRequested: s.reviews.changesRequested },
-                (err) => ({ error: errorText(err) }),
-              )
+            ? createGitProviderClient(config)
+                .getPullRequestStatus(branch)
+                .then(
+                  (s) =>
+                    s && {
+                      url: s.url,
+                      number: s.number,
+                      state: s.state,
+                      draft: s.draft,
+                      checks: s.checks.state,
+                      approvals: s.reviews.approvals,
+                      changesRequested: s.reviews.changesRequested,
+                    },
+                  (err) => ({ error: errorText(err) }),
+                )
             : Promise.resolve(null),
         ])
 
@@ -94,7 +107,7 @@ export function registerWorkflowTools(server: McpServer, storage: Storage): void
           uncommittedFiles: porcelain ? porcelain.split('\n').filter(Boolean) : [],
           branchOnRemote: onRemote,
           commitsToPush: branch ? await getCommitsToPush(remote, branch, cwd) : [],
-          base: { branch: config.baseBranch, ...(await baseDivergence(cwd, remote, config.baseBranch) ?? { unknown: true }) },
+          base: { branch: config.baseBranch, ...((await baseDivergence(cwd, remote, config.baseBranch)) ?? { unknown: true }) },
           pr,
         })
       } catch (err) {
@@ -157,7 +170,14 @@ export function registerWorkflowTools(server: McpServer, storage: Storage): void
         const result = await gitExecRaw(['commit', '-m', message], cwd)
         if (result.code !== 0) throw new Error(result.stderr || result.stdout || 'git commit fallo')
         const sha = await gitExec(['rev-parse', '--short', 'HEAD'], cwd)
-        return ok({ success: true, branch, commit: sha, message, files: nowStaged, ...(outcome.warnings.length ? { warnings: outcome.warnings } : {}) })
+        return ok({
+          success: true,
+          branch,
+          commit: sha,
+          message,
+          files: nowStaged,
+          ...(outcome.warnings.length ? { warnings: outcome.warnings } : {}),
+        })
       } catch (err) {
         return fail(err)
       }
@@ -195,7 +215,15 @@ export function registerWorkflowTools(server: McpServer, storage: Storage): void
         const minutes = Math.round(seconds / 60)
         const human = `${Math.floor(minutes / 60)}h ${minutes % 60}m`
         if (!params.confirm) {
-          return ok({ preview: true, issueKey: key, timeSpent: human, timeSpentSeconds: seconds, started: started.toISOString(), comment: params.comment ?? null, message: 'Usa confirm: true para registrar el tiempo.' })
+          return ok({
+            preview: true,
+            issueKey: key,
+            timeSpent: human,
+            timeSpentSeconds: seconds,
+            started: started.toISOString(),
+            comment: params.comment ?? null,
+            message: 'Usa confirm: true para registrar el tiempo.',
+          })
         }
         const res = await client.addWorklog(key, seconds, started, params.comment)
         return ok({ success: true, issueKey: key, worklogId: res.id, timeSpent: res.timeSpent ?? human })
@@ -234,13 +262,17 @@ export function registerWorkflowTools(server: McpServer, storage: Storage): void
         if ((await gitExecRaw(['merge-base', '--is-ancestor', 'HEAD', baseRef], cwd)).code === 0) {
           mergedBy = 'ancestor'
         } else {
-          const status = await createGitProviderClient(config).getPullRequestStatus(branch).catch(() => null)
+          const status = await createGitProviderClient(config)
+            .getPullRequestStatus(branch)
+            .catch(() => null)
           if (status?.merged) {
             // Squash/rebase merges: only safe if nothing was committed after the PR head that got merged.
             const local = await gitExec(['rev-parse', 'HEAD'], cwd)
             const remoteHead = await gitExecRaw(['rev-parse', '--verify', '-q', `refs/remotes/${remote}/${branch}`], cwd)
             if (remoteHead.code === 0 && remoteHead.stdout !== local) {
-              throw new Error(`El PR/MR esta mergeado pero la rama local difiere de ${remote}/${branch}; revisa los commits antes de borrarla.`)
+              throw new Error(
+                `El PR/MR esta mergeado pero la rama local difiere de ${remote}/${branch}; revisa los commits antes de borrarla.`,
+              )
             }
             mergedBy = 'pr'
           }
@@ -267,7 +299,14 @@ export function registerWorkflowTools(server: McpServer, storage: Storage): void
           await gitExec(['switch', '--no-track', '-c', base, baseRef], cwd)
         }
         if (!params.keepLocal) await gitExec(['branch', '-D', '--', branch], cwd)
-        return ok({ success: true, finished: branch, mergedBy, now: base, deleted: !params.keepLocal, ...(warnings.length ? { warnings } : {}) })
+        return ok({
+          success: true,
+          finished: branch,
+          mergedBy,
+          now: base,
+          deleted: !params.keepLocal,
+          ...(warnings.length ? { warnings } : {}),
+        })
       } catch (err) {
         return fail(err)
       }

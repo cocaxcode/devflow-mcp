@@ -34,11 +34,7 @@ export function buildBranchName(template: string, values: { type: string; key: s
   if (!isValidIssueKey(values.key)) throw new Error(`Issue key invalido '${values.key}'. Formato esperado: PROJ-123`)
   const desc = slugify(values.desc)
   if (!desc && template.includes('{desc}')) throw new Error('La descripcion queda vacia tras normalizarla a kebab-case')
-  return template
-    .replaceAll('{type}', values.type)
-    .replaceAll('{key}', values.key)
-    .replaceAll('{desc}', desc)
-    .replace(/-+$/, '')
+  return template.replaceAll('{type}', values.type).replaceAll('{key}', values.key).replaceAll('{desc}', desc).replace(/-+$/, '')
 }
 
 /** First Jira key found in a branch name (prefers the configured project key). */

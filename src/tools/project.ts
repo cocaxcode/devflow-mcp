@@ -24,12 +24,26 @@ export function registerProjectTools(server: McpServer, storage: Storage): void 
       jiraToken: z.string().optional().describe('API Token de Jira Cloud — PREGUNTA AL USUARIO, es un secreto que solo el tiene'),
       jiraPat: z.string().optional().describe('Personal Access Token para Jira Server — PREGUNTA AL USUARIO'),
       gitToken: z.string().describe('Token de GitHub o GitLab — PREGUNTA AL USUARIO, es un secreto'),
-      gitUrl: z.string().optional().describe('URL base del GitLab self-hosted (ej: https://gitlab.empresa.com). Si no se pasa, se extrae del remote.'),
-      gitProject: z.string().optional().describe('Path completo del proyecto en GitLab (ej: grupo/subgrupo/repo). Util cuando el remote es un fork pero se quiere vincular al proyecto principal.'),
-      gitProvider: z.enum(['github', 'gitlab']).optional().describe('Forzar provider si el host no lo deja claro (ej: GitHub Enterprise con dominio propio)'),
+      gitUrl: z
+        .string()
+        .optional()
+        .describe('URL base del GitLab self-hosted (ej: https://gitlab.empresa.com). Si no se pasa, se extrae del remote.'),
+      gitProject: z
+        .string()
+        .optional()
+        .describe(
+          'Path completo del proyecto en GitLab (ej: grupo/subgrupo/repo). Util cuando el remote es un fork pero se quiere vincular al proyecto principal.',
+        ),
+      gitProvider: z
+        .enum(['github', 'gitlab'])
+        .optional()
+        .describe('Forzar provider si el host no lo deja claro (ej: GitHub Enterprise con dominio propio)'),
       path: z.string().optional().describe('Ruta absoluta del repositorio (por defecto el directorio actual)'),
       gitRemote: z.string().optional().describe('Remote para fetch/pull/push (por defecto origin)'),
-      branchTemplate: z.string().optional().describe('Plantilla de nombre de rama con {type}, {key}, {desc} (por defecto {type}/{key}-{desc})'),
+      branchTemplate: z
+        .string()
+        .optional()
+        .describe('Plantilla de nombre de rama con {type}, {key}, {desc} (por defecto {type}/{key}-{desc})'),
     },
     async (params) => {
       try {
@@ -52,10 +66,16 @@ export function registerProjectTools(server: McpServer, storage: Storage): void 
         } else {
           const missing: string[] = []
           if (!params.jiraEmail) missing.push('jiraEmail (email de la cuenta de Jira Cloud)')
-          if (!params.jiraToken) missing.push('jiraToken (API Token de Jira Cloud, se genera en https://id.atlassian.net/manage-profile/security/api-tokens)')
+          if (!params.jiraToken)
+            missing.push('jiraToken (API Token de Jira Cloud, se genera en https://id.atlassian.net/manage-profile/security/api-tokens)')
           return {
             isError: true,
-            content: [{ type: 'text' as const, text: `Error: Faltan datos de autenticacion. Pide al usuario los siguientes datos:\n${missing.map(m => `  - ${m}`).join('\n')}\n\nAlternativamente, para Jira Server/DC usa jiraPat (Personal Access Token).\n\nIMPORTANTE: Estos datos son secretos del usuario. NUNCA los inventes ni asumas.` }],
+            content: [
+              {
+                type: 'text' as const,
+                text: `Error: Faltan datos de autenticacion. Pide al usuario los siguientes datos:\n${missing.map((m) => `  - ${m}`).join('\n')}\n\nAlternativamente, para Jira Server/DC usa jiraPat (Personal Access Token).\n\nIMPORTANTE: Estos datos son secretos del usuario. NUNCA los inventes ni asumas.`,
+              },
+            ],
           }
         }
 
@@ -103,9 +123,7 @@ export function registerProjectTools(server: McpServer, storage: Storage): void 
           if (params.gitUrl) {
             gitProviderUrl = params.gitUrl.replace(/\/+$/, '')
           } else {
-            const glBaseUrl = remote.url.match(/^git@([^:]+):/)?.[1]
-              ?? remote.url.match(/^https?:\/\/([^/]+)/)?.[1]
-              ?? 'gitlab.com'
+            const glBaseUrl = remote.url.match(/^git@([^:]+):/)?.[1] ?? remote.url.match(/^https?:\/\/([^/]+)/)?.[1] ?? 'gitlab.com'
             gitProviderUrl = `https://${glBaseUrl}`
           }
           repoId = await GitLabClient.getProjectId(resolveSecret(params.gitToken), gitProviderUrl, resolvedOwner, resolvedRepo)
@@ -139,18 +157,24 @@ export function registerProjectTools(server: McpServer, storage: Storage): void 
         await storage.saveProject(config)
 
         return {
-          content: [{
-            type: 'text' as const,
-            text: JSON.stringify({
-              message: `Proyecto '${params.name}' configurado correctamente`,
-              jiraType,
-              jiraApiVersion,
-              gitProvider: remote.provider,
-              baseBranch,
-              repoOwner: resolvedOwner,
-              repoName: resolvedRepo,
-            }, null, 2),
-          }],
+          content: [
+            {
+              type: 'text' as const,
+              text: JSON.stringify(
+                {
+                  message: `Proyecto '${params.name}' configurado correctamente`,
+                  jiraType,
+                  jiraApiVersion,
+                  gitProvider: remote.provider,
+                  baseBranch,
+                  repoOwner: resolvedOwner,
+                  repoName: resolvedRepo,
+                },
+                null,
+                2,
+              ),
+            },
+          ],
         }
       } catch (err) {
         return {
@@ -214,7 +238,12 @@ export function registerProjectTools(server: McpServer, storage: Storage): void 
             project.jiraAuth = originalAuth as typeof project.jiraAuth
             return {
               isError: true,
-              content: [{ type: 'text' as const, text: 'Error: Las credenciales de Jira actualizadas no son validas. Verifica email y API token. El proyecto NO fue modificado.' }],
+              content: [
+                {
+                  type: 'text' as const,
+                  text: 'Error: Las credenciales de Jira actualizadas no son validas. Verifica email y API token. El proyecto NO fue modificado.',
+                },
+              ],
             }
           }
         }
@@ -224,7 +253,9 @@ export function registerProjectTools(server: McpServer, storage: Storage): void 
           // Re-detectar tipo y version
           let authHeader: string
           if (project.jiraAuth.type === 'cloud') {
-            const encoded = Buffer.from(`${resolveSecret(project.jiraAuth.email)}:${resolveSecret(project.jiraAuth.apiToken)}`).toString('base64')
+            const encoded = Buffer.from(`${resolveSecret(project.jiraAuth.email)}:${resolveSecret(project.jiraAuth.apiToken)}`).toString(
+              'base64',
+            )
             authHeader = `Basic ${encoded}`
           } else {
             authHeader = `Bearer ${resolveSecret(project.jiraAuth.pat)}`
@@ -279,7 +310,9 @@ export function registerProjectTools(server: McpServer, storage: Storage): void 
         if (params.addPath) {
           if (!(await stat(params.addPath).catch(() => null))?.isDirectory()) throw new Error(`El directorio ${params.addPath} no existe`)
           const canonical = canonicalPath(params.addPath)
-          const owner = (await storage.listProjects()).find((p) => p.name !== project.name && p.paths.some((x) => canonicalPath(x) === canonical))
+          const owner = (await storage.listProjects()).find(
+            (p) => p.name !== project.name && p.paths.some((x) => canonicalPath(x) === canonical),
+          )
           if (owner) throw new Error(`El directorio ya pertenece al proyecto '${owner.name}'`)
           if (!project.paths.some((x) => canonicalPath(x) === canonical)) project.paths.push(canonical)
         }
@@ -290,10 +323,12 @@ export function registerProjectTools(server: McpServer, storage: Storage): void 
         // Respuesta sin credenciales
         const { jiraAuth: _ja, gitAuth: _ga, ...safeProject } = project
         return {
-          content: [{
-            type: 'text' as const,
-            text: JSON.stringify({ message: `Proyecto '${params.name}' actualizado`, project: safeProject }, null, 2),
-          }],
+          content: [
+            {
+              type: 'text' as const,
+              text: JSON.stringify({ message: `Proyecto '${params.name}' actualizado`, project: safeProject }, null, 2),
+            },
+          ],
         }
       } catch (err) {
         return {
@@ -305,52 +340,47 @@ export function registerProjectTools(server: McpServer, storage: Storage): void 
   )
 
   // ── df_project_list ──
-  server.tool(
-    'df_project_list',
-    'Listar todos los proyectos configurados.',
-    {},
-    async () => {
-      try {
-        const projects = await storage.listProjects()
+  server.tool('df_project_list', 'Listar todos los proyectos configurados.', {}, async () => {
+    try {
+      const projects = await storage.listProjects()
 
-        if (projects.length === 0) {
-          return {
-            content: [{ type: 'text' as const, text: 'No hay proyectos configurados. Usa df_project_setup para crear uno.' }],
-          }
-        }
-
-        // Default = el que tiene el CWD en sus paths (scope)
-        const defaultProject = await storage.resolveDefaultProject(process.cwd())
-        const defaultName = defaultProject?.name ?? null
-
-        // Active = el de sesión (active-project file), si no hay → default
-        const sessionActive = await storage.getActiveProject()
-        const activeName = sessionActive ?? defaultName
-
-        const list = projects.map((p) => ({
-          name: p.name,
-          jiraUrl: p.jiraUrl,
-          jiraType: p.jiraType,
-          jiraProjectKey: p.jiraProjectKey,
-          jiraEmail: p.jiraAuth.type === 'cloud' ? p.jiraAuth.email : undefined,
-          gitProvider: p.gitProvider,
-          baseBranch: p.baseBranch,
-          paths: p.paths,
-          default: p.name === defaultName,
-          active: p.name === activeName,
-        }))
-
+      if (projects.length === 0) {
         return {
-          content: [{ type: 'text' as const, text: JSON.stringify(list, null, 2) }],
-        }
-      } catch (err) {
-        return {
-          isError: true,
-          content: [{ type: 'text' as const, text: `Error: ${err instanceof Error ? err.message : String(err)}` }],
+          content: [{ type: 'text' as const, text: 'No hay proyectos configurados. Usa df_project_setup para crear uno.' }],
         }
       }
-    },
-  )
+
+      // Default = el que tiene el CWD en sus paths (scope)
+      const defaultProject = await storage.resolveDefaultProject(process.cwd())
+      const defaultName = defaultProject?.name ?? null
+
+      // Active = el de sesión (active-project file), si no hay → default
+      const sessionActive = await storage.getActiveProject()
+      const activeName = sessionActive ?? defaultName
+
+      const list = projects.map((p) => ({
+        name: p.name,
+        jiraUrl: p.jiraUrl,
+        jiraType: p.jiraType,
+        jiraProjectKey: p.jiraProjectKey,
+        jiraEmail: p.jiraAuth.type === 'cloud' ? p.jiraAuth.email : undefined,
+        gitProvider: p.gitProvider,
+        baseBranch: p.baseBranch,
+        paths: p.paths,
+        default: p.name === defaultName,
+        active: p.name === activeName,
+      }))
+
+      return {
+        content: [{ type: 'text' as const, text: JSON.stringify(list, null, 2) }],
+      }
+    } catch (err) {
+      return {
+        isError: true,
+        content: [{ type: 'text' as const, text: `Error: ${err instanceof Error ? err.message : String(err)}` }],
+      }
+    }
+  })
 
   // ── df_project_switch ──
   server.tool(
@@ -363,7 +393,9 @@ export function registerProjectTools(server: McpServer, storage: Storage): void 
       try {
         await storage.setActiveProject(params.name)
         return {
-          content: [{ type: 'text' as const, text: `Proyecto activo (sesion): '${params.name}'. Al reiniciar volvera al default por scope.` }],
+          content: [
+            { type: 'text' as const, text: `Proyecto activo (sesion): '${params.name}'. Al reiniciar volvera al default por scope.` },
+          ],
         }
       } catch (err) {
         return {

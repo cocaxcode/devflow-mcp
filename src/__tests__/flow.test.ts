@@ -47,10 +47,7 @@ describe('Flow Tools (integration)', () => {
     const result = await callTool(ctx.client, 'df_flow_create', {
       name: 'pr-ready',
       trigger: 'when user says PR listo',
-      steps: [
-        { tool: 'df_pr' },
-        { tool: 'df_transition', target: 'Code Review', confirm: true },
-      ],
+      steps: [{ tool: 'df_pr' }, { tool: 'df_transition', target: 'Code Review', confirm: true }],
     })
     expect(result.isError).toBeFalsy()
     const parsed = JSON.parse(result.text)

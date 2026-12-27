@@ -16,7 +16,22 @@ beforeEach(async () => {
   git('branch', 'dev')
   git('checkout', '-b', 'feature')
   const storage = new Storage(ctx.tempDir)
-  await storage.saveProject({ name: 'test', paths: [ctx.tempDir], baseBranch: 'main', jiraUrl: 'https://example.test', jiraType: 'cloud', jiraApiVersion: '3', jiraProjectKey: 'T', jiraAuth: { type: 'cloud', email: 'a', apiToken: 'b' }, gitProvider: 'github', gitAuth: { token: 'x' }, repoOwner: 'a', repoName: 'b', createdAt: '', updatedAt: '' })
+  await storage.saveProject({
+    name: 'test',
+    paths: [ctx.tempDir],
+    baseBranch: 'main',
+    jiraUrl: 'https://example.test',
+    jiraType: 'cloud',
+    jiraApiVersion: '3',
+    jiraProjectKey: 'T',
+    jiraAuth: { type: 'cloud', email: 'a', apiToken: 'b' },
+    gitProvider: 'github',
+    gitAuth: { token: 'x' },
+    repoOwner: 'a',
+    repoName: 'b',
+    createdAt: '',
+    updatedAt: '',
+  })
   await callTool(ctx.client, 'df_project_switch', { name: 'test' })
 })
 afterEach(async () => ctx.cleanup())
@@ -50,7 +65,9 @@ it('previews and publishes a fresh branch, then skips a repeat push', async () =
   expect(JSON.parse(preview.text).action).not.toContain('--set-upstream')
   const pushed = await callTool(ctx.client, 'df_push', { confirm: true })
   expect(JSON.parse(pushed.text).success).toBe(true)
-  expect(execFileSync('git', ['--git-dir', remote, 'rev-parse', 'refs/heads/feature'], { encoding: 'utf8' }).trim()).toBe(git('rev-parse', 'HEAD'))
+  expect(execFileSync('git', ['--git-dir', remote, 'rev-parse', 'refs/heads/feature'], { encoding: 'utf8' }).trim()).toBe(
+    git('rev-parse', 'HEAD'),
+  )
   expect(() => git('rev-parse', '--abbrev-ref', '@{u}')).toThrow()
   const repeat = await callTool(ctx.client, 'df_push', { confirm: true })
   expect(JSON.parse(repeat.text).skipped).toBe(true)
@@ -137,8 +154,12 @@ it('ignores a configured upstream and pushes only to the same-name branch', asyn
   git('commit', '--allow-empty', '-m', 'feature work')
   const result = await callTool(ctx.client, 'df_push', { confirm: true })
   expect(result.isError, result.text).not.toBe(true)
-  expect(execFileSync('git', ['--git-dir', remote, 'rev-parse', 'refs/heads/main'], { encoding: 'utf8' }).trim()).toBe(git('rev-parse', 'main'))
-  expect(execFileSync('git', ['--git-dir', remote, 'rev-parse', 'refs/heads/feature'], { encoding: 'utf8' }).trim()).toBe(git('rev-parse', 'HEAD'))
+  expect(execFileSync('git', ['--git-dir', remote, 'rev-parse', 'refs/heads/main'], { encoding: 'utf8' }).trim()).toBe(
+    git('rev-parse', 'main'),
+  )
+  expect(execFileSync('git', ['--git-dir', remote, 'rev-parse', 'refs/heads/feature'], { encoding: 'utf8' }).trim()).toBe(
+    git('rev-parse', 'HEAD'),
+  )
 })
 
 it('does not hide Git errors when status is read outside a repository', async () => {
@@ -164,7 +185,9 @@ it.each(['push.default', 'remote.origin.push'])('pushes only the current branch 
   const result = await callTool(ctx.client, 'df_push', { confirm: true })
   expect(result.isError).not.toBe(true)
   expect(execFileSync('git', ['--git-dir', remote, 'rev-parse', 'refs/heads/main'], { encoding: 'utf8' }).trim()).toBe(oldMain)
-  expect(execFileSync('git', ['--git-dir', remote, 'rev-parse', 'refs/heads/feature'], { encoding: 'utf8' }).trim()).toBe(git('rev-parse', 'HEAD'))
+  expect(execFileSync('git', ['--git-dir', remote, 'rev-parse', 'refs/heads/feature'], { encoding: 'utf8' }).trim()).toBe(
+    git('rev-parse', 'HEAD'),
+  )
   expect(execFileSync('git', ['--git-dir', remote, 'tag', '--list'], { encoding: 'utf8' }).trim()).toBe('')
 })
 
@@ -178,7 +201,9 @@ it('blocks pushing directly from protected main', async () => {
   const result = await callTool(ctx.client, 'df_push', { confirm: true })
   expect(result.isError).toBe(true)
   expect(result.text).toContain('no-merge-to-base')
-  expect(execFileSync('git', ['--git-dir', remote, 'rev-parse', 'refs/heads/main'], { encoding: 'utf8' }).trim()).toBe(git('rev-parse', 'main~1'))
+  expect(execFileSync('git', ['--git-dir', remote, 'rev-parse', 'refs/heads/main'], { encoding: 'utf8' }).trim()).toBe(
+    git('rev-parse', 'main~1'),
+  )
 })
 
 it('resolves development merge aliases and merges an allowed full reference', async () => {

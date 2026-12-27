@@ -41,7 +41,8 @@ export interface GitProviderClient {
 
 export function aggregateChecks(details: Array<{ name: string; status: string }>): PullRequestStatus['checks']['state'] {
   if (details.length === 0) return 'none'
-  if (details.some((d) => ['failure', 'failed', 'error', 'cancelled', 'canceled', 'timed_out', 'action_required'].includes(d.status))) return 'failure'
+  if (details.some((d) => ['failure', 'failed', 'error', 'cancelled', 'canceled', 'timed_out', 'action_required'].includes(d.status)))
+    return 'failure'
   if (details.every((d) => ['success', 'neutral', 'skipped', 'passed'].includes(d.status))) return 'success'
   return 'pending'
 }

@@ -146,7 +146,8 @@ export const DEFAULT_RULES: Rule[] = [
   },
   {
     name: 'no-close-issues',
-    description: 'No permitir mover issues a estados finales o de cierre (Done, Closed, Resolved, Finalizado, Cerrado, etc.). Solo un humano desde Jira deberia cerrar tareas.',
+    description:
+      'No permitir mover issues a estados finales o de cierre (Done, Closed, Resolved, Finalizado, Cerrado, etc.). Solo un humano desde Jira deberia cerrar tareas.',
     enabled: true,
     scope: 'jira',
     action: 'block',
@@ -155,7 +156,8 @@ export const DEFAULT_RULES: Rule[] = [
   },
   {
     name: 'no-merge-from-dev',
-    description: 'No permitir mergear ramas de desarrollo (int, integration, dev, develop, development) hacia otras ramas. Estas ramas solo reciben merges, no se sacan de ellas.',
+    description:
+      'No permitir mergear ramas de desarrollo (int, integration, dev, develop, development) hacia otras ramas. Estas ramas solo reciben merges, no se sacan de ellas.',
     enabled: true,
     scope: 'git',
     action: 'block',
@@ -164,7 +166,8 @@ export const DEFAULT_RULES: Rule[] = [
   },
   {
     name: 'only-own-issues',
-    description: 'No permitir transicionar, asignar ni editar issues que no esten asignados al usuario actual. Solo se permite consultar y comentar.',
+    description:
+      'No permitir transicionar, asignar ni editar issues que no esten asignados al usuario actual. Solo se permite consultar y comentar.',
     enabled: true,
     scope: 'jira',
     action: 'block',
@@ -218,8 +221,15 @@ export const PR_READY_FLOW: FlowDefinition = {
   name: 'pr-ready',
   trigger: "cuando el usuario dice 'PR listo', 'listo para revision', 'abre el PR' (opcionalmente con issue ID)",
   steps: [
-    { tool: 'df_status', note: 'Comprobar rama, issue deducido, cambios sin commitear y commits sin subir. Si hay cambios sin commitear, preguntar si usar df_commit' },
-    { tool: 'df_push', confirm: true, note: 'Sube la rama a la del mismo nombre en el remote, sin upstream. Si no hay commits pendientes, continuar' },
+    {
+      tool: 'df_status',
+      note: 'Comprobar rama, issue deducido, cambios sin commitear y commits sin subir. Si hay cambios sin commitear, preguntar si usar df_commit',
+    },
+    {
+      tool: 'df_push',
+      confirm: true,
+      note: 'Sube la rama a la del mismo nombre en el remote, sin upstream. Si no hay commits pendientes, continuar',
+    },
     { tool: 'df_issue', note: 'Leer el issue para redactar titulo y descripcion del PR (resumen, que cambia, como probarlo)' },
     { tool: 'df_pr', confirm: true, note: 'El titulo lleva la clave del issue. Mostrar preview al usuario antes de confirmar' },
     { tool: 'df_statuses', note: 'Buscar la transicion a "In Review" / "En revision" o equivalente' },
@@ -233,7 +243,11 @@ export const FINISH_FLOW: FlowDefinition = {
   trigger: "cuando el usuario dice 'ya se mergeo', 'terminar tarea', 'limpiar rama'",
   steps: [
     { tool: 'df_pr_status', note: 'Confirmar que el PR/MR esta mergeado' },
-    { tool: 'df_finish', confirm: true, note: 'Vuelve a la base actualizada y borra la rama local. No cierra el issue (regla no-close-issues)' },
+    {
+      tool: 'df_finish',
+      confirm: true,
+      note: 'Vuelve a la base actualizada y borra la rama local. No cierra el issue (regla no-close-issues)',
+    },
     { tool: 'df_worklog', note: 'Opcional: preguntar si quiere imputar tiempo antes de cerrar' },
   ],
 }

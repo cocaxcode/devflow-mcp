@@ -4,10 +4,20 @@ import { Storage } from '../lib/storage.js'
 import type { ProjectConfig } from '../lib/types.js'
 
 const config: ProjectConfig = {
-  name: 'test', jiraUrl: 'https://jira.invalid', jiraType: 'cloud', jiraApiVersion: '3',
-  jiraProjectKey: 'TEST', jiraAuth: { type: 'cloud', email: 'test@example.invalid', apiToken: 'test' },
-  gitProvider: 'github', gitAuth: { token: 'test' }, baseBranch: 'main', paths: [],
-  repoOwner: 'test', repoName: 'test', createdAt: '', updatedAt: '',
+  name: 'test',
+  jiraUrl: 'https://jira.invalid',
+  jiraType: 'cloud',
+  jiraApiVersion: '3',
+  jiraProjectKey: 'TEST',
+  jiraAuth: { type: 'cloud', email: 'test@example.invalid', apiToken: 'test' },
+  gitProvider: 'github',
+  gitAuth: { token: 'test' },
+  baseBranch: 'main',
+  paths: [],
+  repoOwner: 'test',
+  repoName: 'test',
+  createdAt: '',
+  updatedAt: '',
 }
 
 describe('df_update_description MCP', () => {
@@ -29,7 +39,8 @@ describe('df_update_description MCP', () => {
       const url = String(input)
       if (init?.method !== 'GET') throw new Error('unexpected write')
       if (url.endsWith('/myself')) return Response.json({ accountId: 'owner', displayName: 'Owner' })
-      if (url.endsWith('/issue/TEST-1')) return Response.json({ key: 'TEST-1', fields: { assignee: { accountId: 'owner', displayName: 'Owner' } } })
+      if (url.endsWith('/issue/TEST-1'))
+        return Response.json({ key: 'TEST-1', fields: { assignee: { accountId: 'owner', displayName: 'Owner' } } })
       throw new Error(`unexpected URL ${url}`)
     })
     vi.stubGlobal('fetch', fetchMock)
@@ -43,33 +54,50 @@ describe('df_update_description MCP', () => {
     const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input)
       if (url.endsWith('/myself')) return Response.json({ accountId: 'owner', displayName: 'Owner' })
-      if (url.endsWith('/issue/TEST-1') && init?.method === 'GET') return Response.json({ key: 'TEST-1', fields: { assignee: { accountId: 'owner', displayName: 'Owner' } } })
+      if (url.endsWith('/issue/TEST-1') && init?.method === 'GET')
+        return Response.json({ key: 'TEST-1', fields: { assignee: { accountId: 'owner', displayName: 'Owner' } } })
       if (url.endsWith('/issue/TEST-1') && init?.method === 'PUT') return new Response(null, { status: 204 })
       throw new Error(`unexpected request ${url}`)
     })
     vi.stubGlobal('fetch', fetchMock)
-    const result = await callTool(ctx.client, 'df_update_description', { issueKey: 'TEST-1', description: 'First\n\nSecond\n', confirm: true })
+    const result = await callTool(ctx.client, 'df_update_description', {
+      issueKey: 'TEST-1',
+      description: 'First\n\nSecond\n',
+      confirm: true,
+    })
     expect(result.isError).toBeFalsy()
     expect(JSON.parse(result.text)).toMatchObject({ success: true, issueKey: 'TEST-1' })
     const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
     expect(put).toBeDefined()
-    expect(JSON.parse(String(put![1]?.body))).toEqual({ fields: { description: {
-      type: 'doc', version: 1, content: [
-        { type: 'paragraph', content: [{ type: 'text', text: 'First' }] },
-        { type: 'paragraph', content: [] },
-        { type: 'paragraph', content: [{ type: 'text', text: 'Second' }] },
-        { type: 'paragraph', content: [] },
-      ],
-    } } })
+    expect(JSON.parse(String(put![1]?.body))).toEqual({
+      fields: {
+        description: {
+          type: 'doc',
+          version: 1,
+          content: [
+            { type: 'paragraph', content: [{ type: 'text', text: 'First' }] },
+            { type: 'paragraph', content: [] },
+            { type: 'paragraph', content: [{ type: 'text', text: 'Second' }] },
+            { type: 'paragraph', content: [] },
+          ],
+        },
+      },
+    })
   })
 
   it('uses the Server username for ownership and writes exact multiline text to v2', async () => {
     vi.spyOn(Storage.prototype, 'resolveProject').mockRestore()
-    vi.spyOn(Storage.prototype, 'resolveProject').mockResolvedValue({ ...config, jiraType: 'server', jiraApiVersion: '2', jiraAuth: { type: 'server', pat: 'test' } })
+    vi.spyOn(Storage.prototype, 'resolveProject').mockResolvedValue({
+      ...config,
+      jiraType: 'server',
+      jiraApiVersion: '2',
+      jiraAuth: { type: 'server', pat: 'test' },
+    })
     const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input)
       if (url.endsWith('/rest/api/2/myself')) return Response.json({ name: 'owner', displayName: 'Owner' })
-      if (url.endsWith('/rest/api/2/issue/TEST-1') && init?.method === 'GET') return Response.json({ key: 'TEST-1', fields: { assignee: { name: 'owner', displayName: 'Owner' } } })
+      if (url.endsWith('/rest/api/2/issue/TEST-1') && init?.method === 'GET')
+        return Response.json({ key: 'TEST-1', fields: { assignee: { name: 'owner', displayName: 'Owner' } } })
       if (url.endsWith('/rest/api/2/issue/TEST-1') && init?.method === 'PUT') return new Response(null, { status: 204 })
       throw new Error(`unexpected request ${url}`)
     })
@@ -89,7 +117,11 @@ describe('df_update_description MCP', () => {
     { label: 'missing current identity', assignee: { accountId: 'owner', displayName: 'Owner' }, current: { displayName: 'Owner' } },
     { label: 'both identities missing', assignee: { displayName: 'Owner' }, current: { displayName: 'Owner' } },
     { label: 'empty identities', assignee: { accountId: ' ', displayName: 'Owner' }, current: { accountId: ' ', displayName: 'Owner' } },
-    { label: 'Cloud must not use Server name', assignee: { name: 'owner', displayName: 'Owner' }, current: { name: 'owner', displayName: 'Owner' } },
+    {
+      label: 'Cloud must not use Server name',
+      assignee: { name: 'owner', displayName: 'Owner' },
+      current: { name: 'owner', displayName: 'Owner' },
+    },
   ])('blocks $label even if the configurable ownership rule is disabled', async ({ assignee, current }) => {
     const rules = vi.spyOn(Storage.prototype, 'getActiveRules').mockResolvedValue([])
     const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
@@ -110,7 +142,12 @@ describe('df_update_description MCP', () => {
   })
 
   it('blocks Server ownership if only accountId or displayName is present', async () => {
-    vi.spyOn(Storage.prototype, 'resolveProject').mockResolvedValue({ ...config, jiraType: 'server', jiraApiVersion: '2', jiraAuth: { type: 'server', pat: 'test' } })
+    vi.spyOn(Storage.prototype, 'resolveProject').mockResolvedValue({
+      ...config,
+      jiraType: 'server',
+      jiraApiVersion: '2',
+      jiraAuth: { type: 'server', pat: 'test' },
+    })
     const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       if (init?.method !== 'GET') throw new Error('unexpected write')
       if (String(input).endsWith('/myself')) return Response.json({ accountId: 'owner', displayName: 'Owner' })
@@ -132,7 +169,9 @@ describe('df_update_description MCP', () => {
 
   it('can be used in a flow playbook', async () => {
     const result = await callTool(ctx.client, 'df_flow_create', {
-      name: 'edit-description', trigger: 'edit description', steps: [{ tool: 'df_update_description' }],
+      name: 'edit-description',
+      trigger: 'edit description',
+      steps: [{ tool: 'df_update_description' }],
     })
     expect(result.isError).toBeFalsy()
   })

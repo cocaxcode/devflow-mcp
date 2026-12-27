@@ -56,11 +56,19 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
         const config = await storage.resolveProject(process.cwd())
         const client = new JiraClient(config)
         const raw = await client.getRawDescription(issueKey)
-        if (raw !== null && ((config.jiraApiVersion === '3' && (typeof raw !== 'object' || Array.isArray(raw))) || (config.jiraApiVersion === '2' && typeof raw !== 'string'))) {
+        if (
+          raw !== null &&
+          ((config.jiraApiVersion === '3' && (typeof raw !== 'object' || Array.isArray(raw))) ||
+            (config.jiraApiVersion === '2' && typeof raw !== 'string'))
+        ) {
           throw new Error('El formato de la descripcion no corresponde a la API de Jira')
         }
         const revision = descriptionRevision(raw)
-        return { content: [{ type: 'text' as const, text: JSON.stringify({ issueKey, raw, text: client.readableDescription(raw), revision }, null, 2) }] }
+        return {
+          content: [
+            { type: 'text' as const, text: JSON.stringify({ issueKey, raw, text: client.readableDescription(raw), revision }, null, 2) },
+          ],
+        }
       } catch (err) {
         return { isError: true, content: [{ type: 'text' as const, text: `Error: ${err instanceof Error ? err.message : String(err)}` }] }
       }
@@ -72,15 +80,32 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
     'Edita descripcion preservando el resto. Cloud ADF: replaceText, setMarks, insertNode, removeNode, setTaskState experimental; Server: replaceFragment o setChecklistState para checks textuales unicos. Paths recorren indices content. Preview devuelve revision y confirmationToken; confirmar con los mismos valores y operaciones.',
     {
       issueKey: z.string(),
-      operations: z.array(z.discriminatedUnion('op', [
-        z.strictObject({ op: z.literal('replaceText'), path: z.array(z.number().int().nonnegative()), text: z.string().min(1) }),
-        z.strictObject({ op: z.literal('setMarks'), path: z.array(z.number().int().nonnegative()), marks: z.array(z.strictObject({ type: z.string().min(1), attrs: z.record(z.string(), z.unknown()).optional() })) }),
-        z.strictObject({ op: z.literal('setTaskState'), path: z.array(z.number().int().nonnegative()), state: z.enum(['TODO', 'DONE']) }),
-        z.strictObject({ op: z.literal('replaceFragment'), find: z.string().min(1), replacement: z.string() }),
-        z.strictObject({ op: z.literal('setChecklistState'), text: z.string().min(1), state: z.enum(['TODO', 'DONE']) }),
-        z.strictObject({ op: z.literal('insertNode'), path: z.array(z.number().int().nonnegative()), index: z.number().int().nonnegative(), node: z.object({ type: z.string().min(1) }).catchall(z.unknown()) }),
-        z.strictObject({ op: z.literal('removeNode'), path: z.array(z.number().int().nonnegative()).min(1) }),
-      ])).min(1),
+      operations: z
+        .array(
+          z.discriminatedUnion('op', [
+            z.strictObject({ op: z.literal('replaceText'), path: z.array(z.number().int().nonnegative()), text: z.string().min(1) }),
+            z.strictObject({
+              op: z.literal('setMarks'),
+              path: z.array(z.number().int().nonnegative()),
+              marks: z.array(z.strictObject({ type: z.string().min(1), attrs: z.record(z.string(), z.unknown()).optional() })),
+            }),
+            z.strictObject({
+              op: z.literal('setTaskState'),
+              path: z.array(z.number().int().nonnegative()),
+              state: z.enum(['TODO', 'DONE']),
+            }),
+            z.strictObject({ op: z.literal('replaceFragment'), find: z.string().min(1), replacement: z.string() }),
+            z.strictObject({ op: z.literal('setChecklistState'), text: z.string().min(1), state: z.enum(['TODO', 'DONE']) }),
+            z.strictObject({
+              op: z.literal('insertNode'),
+              path: z.array(z.number().int().nonnegative()),
+              index: z.number().int().nonnegative(),
+              node: z.object({ type: z.string().min(1) }).catchall(z.unknown()),
+            }),
+            z.strictObject({ op: z.literal('removeNode'), path: z.array(z.number().int().nonnegative()).min(1) }),
+          ]),
+        )
+        .min(1),
       revision: z.string().optional(),
       confirmationToken: z.string().optional(),
       confirm: z.boolean().optional(),
@@ -91,15 +116,31 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
         const config = await storage.resolveProject(process.cwd())
         const client = new JiraClient(config)
         const before = await client.getAssignedRawDescription(issueKey)
-        if ((config.jiraApiVersion === '3' && (typeof before !== 'object' || before === null)) || (config.jiraApiVersion === '2' && typeof before !== 'string')) {
+        if (
+          (config.jiraApiVersion === '3' && (typeof before !== 'object' || before === null)) ||
+          (config.jiraApiVersion === '2' && typeof before !== 'string')
+        ) {
           throw new Error('El formato de la descripcion no corresponde a la API de Jira; edicion parcial bloqueada')
         }
         const currentRevision = descriptionRevision(before)
         if (confirm && (!revision || revision !== currentRevision)) throw new Error('Conflicto de revision: vuelve a obtener un preview')
         const after = editDescription(before, operations)
         const expectedToken = descriptionRevision({ instance: config.jiraUrl, issueKey, revision: currentRevision, operations, after })
-        if (!confirm) return { content: [{ type: 'text' as const, text: JSON.stringify({ preview: true, issueKey, revision: currentRevision, confirmationToken: expectedToken, before, after }, null, 2) }] }
-        if (!confirmationToken || confirmationToken !== expectedToken) throw new Error('La confirmacion no corresponde al preview; vuelve a previsualizar')
+        if (!confirm)
+          return {
+            content: [
+              {
+                type: 'text' as const,
+                text: JSON.stringify(
+                  { preview: true, issueKey, revision: currentRevision, confirmationToken: expectedToken, before, after },
+                  null,
+                  2,
+                ),
+              },
+            ],
+          }
+        if (!confirmationToken || confirmationToken !== expectedToken)
+          throw new Error('La confirmacion no corresponde al preview; vuelve a previsualizar')
         await client.updateRawDescription(issueKey, after)
         return { content: [{ type: 'text' as const, text: JSON.stringify({ success: true, issueKey }) }] }
       } catch (err) {
@@ -114,7 +155,12 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
     {
       issueKey: z.string().describe('Clave del issue (ej: PROJ-123)'),
       description: z.string().describe('Nueva descripcion completa; reemplaza el formato anterior'),
-      format: z.enum(['plain', 'markdown']).optional().describe('Por defecto plain. Markdown limitado: tareas []/[ ]/[x]/[X] (opcional - ), encabezados # y listas planas; resto literal, sin interpretar Markdown inline. Action Items nativos requieren API v3; soporte Cloud empirico, no garantia Data Center.'),
+      format: z
+        .enum(['plain', 'markdown'])
+        .optional()
+        .describe(
+          'Por defecto plain. Markdown limitado: tareas []/[ ]/[x]/[X] (opcional - ), encabezados # y listas planas; resto literal, sin interpretar Markdown inline. Action Items nativos requieren API v3; soporte Cloud empirico, no garantia Data Center.',
+        ),
       confirm: z.boolean().optional().describe('true para reemplazar la descripcion'),
     },
     async (params) => {
@@ -122,28 +168,46 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
         if (!isValidIssueKey(params.issueKey)) throw new Error('Formato de issue key invalido')
         const config = await storage.resolveProject(process.cwd())
         const client = new JiraClient(config)
-        if (!await client.isAssignedToCurrentUser(params.issueKey)) {
+        if (!(await client.isAssignedToCurrentUser(params.issueKey))) {
           throw new Error('Solo se puede editar un issue asignado al usuario actual con identidad verificable')
         }
         const parsed = params.format === 'markdown' ? markdownDescription(params.description) : null
         if (parsed?.tasks.total && config.jiraApiVersion !== '3') {
-          throw new Error('Action Items nativos requieren API v3 (ADF); API v2 Server/Data Center no admite esta conversion. No se enviaron checks textuales ni ADF.')
+          throw new Error(
+            'Action Items nativos requieren API v3 (ADF); API v2 Server/Data Center no admite esta conversion. No se enviaron checks textuales ni ADF.',
+          )
         }
         if (params.confirm === true) {
           if (parsed && config.jiraApiVersion === '3') await client.updateRawDescription(params.issueKey, parsed.adf)
           else await client.updateDescription(params.issueKey, params.description)
           return { content: [{ type: 'text' as const, text: JSON.stringify({ success: true, issueKey: params.issueKey }) }] }
         }
-        return { content: [{ type: 'text' as const, text: JSON.stringify({
-          preview: true, issueKey: params.issueKey, description: params.description,
-          format: params.format ?? 'plain',
-          ...(parsed ? {
-            tasks: parsed.tasks,
-            ...(config.jiraApiVersion === '3' ? { adf: parsed.adf } : {}),
-            warning: 'Markdown limitado: tareas, encabezados ATX y listas planas; resto literal, incluidos enlaces e inline Markdown. API v2 conserva el texto exacto. Action Items: soporte Cloud empirico, no garantia de soporte en Server/Data Center.',
-          } : {}),
-          message: 'Reemplaza la descripcion y su formato. Usa confirm: true para ejecutar.',
-        }, null, 2) }] }
+        return {
+          content: [
+            {
+              type: 'text' as const,
+              text: JSON.stringify(
+                {
+                  preview: true,
+                  issueKey: params.issueKey,
+                  description: params.description,
+                  format: params.format ?? 'plain',
+                  ...(parsed
+                    ? {
+                        tasks: parsed.tasks,
+                        ...(config.jiraApiVersion === '3' ? { adf: parsed.adf } : {}),
+                        warning:
+                          'Markdown limitado: tareas, encabezados ATX y listas planas; resto literal, incluidos enlaces e inline Markdown. API v2 conserva el texto exacto. Action Items: soporte Cloud empirico, no garantia de soporte en Server/Data Center.',
+                      }
+                    : {}),
+                  message: 'Reemplaza la descripcion y su formato. Usa confirm: true para ejecutar.',
+                },
+                null,
+                2,
+              ),
+            },
+          ],
+        }
       } catch (err) {
         return { isError: true, content: [{ type: 'text' as const, text: `Error: ${err instanceof Error ? err.message : String(err)}` }] }
       }
@@ -172,10 +236,7 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
         }
         if (params.status) {
           const safeStatus = escapeJql(params.status)
-          jql = jql.replace(
-            'AND statusCategory != Done',
-            `AND status = "${safeStatus}"`,
-          )
+          jql = jql.replace('AND statusCategory != Done', `AND status = "${safeStatus}"`)
         }
 
         const issues = await client.searchIssues(jql)
@@ -189,12 +250,12 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
         }))
 
         return {
-          content: [{
-            type: 'text' as const,
-            text: list.length > 0
-              ? JSON.stringify(list, null, 2)
-              : 'No se encontraron issues asignados.',
-          }],
+          content: [
+            {
+              type: 'text' as const,
+              text: list.length > 0 ? JSON.stringify(list, null, 2) : 'No se encontraron issues asignados.',
+            },
+          ],
         }
       } catch (err) {
         return {
@@ -215,7 +276,12 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
     async (params) => {
       try {
         if (!isValidIssueKey(params.issueKey)) {
-          return { isError: true, content: [{ type: 'text' as const, text: `Error: Formato de issue key invalido '${params.issueKey}'. Formato esperado: PROJ-123` }] }
+          return {
+            isError: true,
+            content: [
+              { type: 'text' as const, text: `Error: Formato de issue key invalido '${params.issueKey}'. Formato esperado: PROJ-123` },
+            ],
+          }
         }
         const config = await storage.resolveProject(process.cwd())
         const client = new JiraClient(config)
@@ -243,7 +309,12 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
     async (params) => {
       try {
         if (!isValidIssueKey(params.issueKey)) {
-          return { isError: true, content: [{ type: 'text' as const, text: `Error: Formato de issue key invalido '${params.issueKey}'. Formato esperado: PROJ-123` }] }
+          return {
+            isError: true,
+            content: [
+              { type: 'text' as const, text: `Error: Formato de issue key invalido '${params.issueKey}'. Formato esperado: PROJ-123` },
+            ],
+          }
         }
         const config = await storage.resolveProject(process.cwd())
         const client = new JiraClient(config)
@@ -279,7 +350,12 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
     async (params) => {
       try {
         if (!isValidIssueKey(params.issueKey)) {
-          return { isError: true, content: [{ type: 'text' as const, text: `Error: Formato de issue key invalido '${params.issueKey}'. Formato esperado: PROJ-123` }] }
+          return {
+            isError: true,
+            content: [
+              { type: 'text' as const, text: `Error: Formato de issue key invalido '${params.issueKey}'. Formato esperado: PROJ-123` },
+            ],
+          }
         }
         const config = await storage.resolveProject(process.cwd())
         const client = new JiraClient(config)
@@ -301,10 +377,12 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
           const available = transitions.map((t) => `  ${t.id}: ${t.name} → ${t.to.name}`).join('\n')
           return {
             isError: true,
-            content: [{
-              type: 'text' as const,
-              text: `Error: Transicion '${params.transitionId}' no disponible.\n\nTransiciones disponibles:\n${available}`,
-            }],
+            content: [
+              {
+                type: 'text' as const,
+                text: `Error: Transicion '${params.transitionId}' no disponible.\n\nTransiciones disponibles:\n${available}`,
+              },
+            ],
           }
         }
 
@@ -315,10 +393,15 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
         if (noCloseRule) {
           const category = target.to.statusCategory?.key
           if (!category || !['new', 'indeterminate', 'done'].includes(category)) {
-            if (noCloseRule.action === 'block') throw new Error('No se puede determinar la categoria del estado de destino; transicion bloqueada.')
+            if (noCloseRule.action === 'block')
+              throw new Error('No se puede determinar la categoria del estado de destino; transicion bloqueada.')
             outcome.warnings.push(`Aviso de regla '${noCloseRule.name}': no se pudo determinar la categoria de '${target.to.name}'.`)
           } else if (category === 'done') {
-            applyRule(outcome, noCloseRule, `No se puede mover ${params.issueKey} a '${target.to.name}'. Los issues solo deben cerrarse desde Jira directamente.`)
+            applyRule(
+              outcome,
+              noCloseRule,
+              `No se puede mover ${params.issueKey} a '${target.to.name}'. Los issues solo deben cerrarse desde Jira directamente.`,
+            )
           }
         }
         if (outcome.blocked) return blockedResult(outcome.blocked)
@@ -327,17 +410,23 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
         // Sin confirm → preview
         if (!params.confirm) {
           return {
-            content: [{
-              type: 'text' as const,
-              text: JSON.stringify({
-                preview: true,
-                issueKey: params.issueKey,
-                transition: target.name,
-                targetStatus: target.to.name,
-                ...warnings,
-                message: 'Usa confirm: true para ejecutar esta transicion.',
-              }, null, 2),
-            }],
+            content: [
+              {
+                type: 'text' as const,
+                text: JSON.stringify(
+                  {
+                    preview: true,
+                    issueKey: params.issueKey,
+                    transition: target.name,
+                    targetStatus: target.to.name,
+                    ...warnings,
+                    message: 'Usa confirm: true para ejecutar esta transicion.',
+                  },
+                  null,
+                  2,
+                ),
+              },
+            ],
           }
         }
 
@@ -345,15 +434,21 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
         await client.transitionIssue(params.issueKey, params.transitionId)
 
         return {
-          content: [{
-            type: 'text' as const,
-            text: JSON.stringify({
-              success: true,
-              issueKey: params.issueKey,
-              newStatus: target.to.name,
-              ...warnings,
-            }, null, 2),
-          }],
+          content: [
+            {
+              type: 'text' as const,
+              text: JSON.stringify(
+                {
+                  success: true,
+                  issueKey: params.issueKey,
+                  newStatus: target.to.name,
+                  ...warnings,
+                },
+                null,
+                2,
+              ),
+            },
+          ],
         }
       } catch (err) {
         return {
@@ -375,7 +470,12 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
     async (params) => {
       try {
         if (!isValidIssueKey(params.issueKey)) {
-          return { isError: true, content: [{ type: 'text' as const, text: `Error: Formato de issue key invalido '${params.issueKey}'. Formato esperado: PROJ-123` }] }
+          return {
+            isError: true,
+            content: [
+              { type: 'text' as const, text: `Error: Formato de issue key invalido '${params.issueKey}'. Formato esperado: PROJ-123` },
+            ],
+          }
         }
         const config = await storage.resolveProject(process.cwd())
         const client = new JiraClient(config)
@@ -388,38 +488,52 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
           // Si ya es mío, todo bien (comparar por accountId, unico)
           if (issue.assignee.accountId === currentUser.accountId) {
             return {
-              content: [{
-                type: 'text' as const,
-                text: JSON.stringify({
-                  skipped: true,
-                  issueKey: params.issueKey,
-                  assignee: issue.assignee.displayName,
-                  message: 'El issue ya esta asignado a ti.',
-                }, null, 2),
-              }],
+              content: [
+                {
+                  type: 'text' as const,
+                  text: JSON.stringify(
+                    {
+                      skipped: true,
+                      issueKey: params.issueKey,
+                      assignee: issue.assignee.displayName,
+                      message: 'El issue ya esta asignado a ti.',
+                    },
+                    null,
+                    2,
+                  ),
+                },
+              ],
             }
           }
           // Si es de otra persona, bloquear
           return {
             isError: true,
-            content: [{
-              type: 'text' as const,
-              text: `Bloqueado: El issue ${params.issueKey} esta asignado a ${issue.assignee.displayName}. No se puede reasignar.`,
-            }],
+            content: [
+              {
+                type: 'text' as const,
+                text: `Bloqueado: El issue ${params.issueKey} esta asignado a ${issue.assignee.displayName}. No se puede reasignar.`,
+              },
+            ],
           }
         }
 
         if (!params.confirm) {
           return {
-            content: [{
-              type: 'text' as const,
-              text: JSON.stringify({
-                preview: true,
-                issueKey: params.issueKey,
-                assignTo: currentUser.displayName,
-                message: 'Usa confirm: true para asignarte el issue.',
-              }, null, 2),
-            }],
+            content: [
+              {
+                type: 'text' as const,
+                text: JSON.stringify(
+                  {
+                    preview: true,
+                    issueKey: params.issueKey,
+                    assignTo: currentUser.displayName,
+                    message: 'Usa confirm: true para asignarte el issue.',
+                  },
+                  null,
+                  2,
+                ),
+              },
+            ],
           }
         }
 
@@ -427,14 +541,20 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
         await client.assignIssue(params.issueKey, currentUser.accountId)
 
         return {
-          content: [{
-            type: 'text' as const,
-            text: JSON.stringify({
-              success: true,
-              issueKey: params.issueKey,
-              assignedTo: currentUser.displayName,
-            }, null, 2),
-          }],
+          content: [
+            {
+              type: 'text' as const,
+              text: JSON.stringify(
+                {
+                  success: true,
+                  issueKey: params.issueKey,
+                  assignedTo: currentUser.displayName,
+                },
+                null,
+                2,
+              ),
+            },
+          ],
         }
       } catch (err) {
         return {
@@ -457,7 +577,12 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
     async (params) => {
       try {
         if (!isValidIssueKey(params.issueKey)) {
-          return { isError: true, content: [{ type: 'text' as const, text: `Error: Formato de issue key invalido '${params.issueKey}'. Formato esperado: PROJ-123` }] }
+          return {
+            isError: true,
+            content: [
+              { type: 'text' as const, text: `Error: Formato de issue key invalido '${params.issueKey}'. Formato esperado: PROJ-123` },
+            ],
+          }
         }
         const config = await storage.resolveProject(process.cwd())
         const client = new JiraClient(config)
@@ -465,29 +590,41 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
         // Sin confirm → preview
         if (!params.confirm) {
           return {
-            content: [{
-              type: 'text' as const,
-              text: JSON.stringify({
-                preview: true,
-                issueKey: params.issueKey,
-                comment: params.body,
-                message: 'Usa confirm: true para publicar este comentario.',
-              }, null, 2),
-            }],
+            content: [
+              {
+                type: 'text' as const,
+                text: JSON.stringify(
+                  {
+                    preview: true,
+                    issueKey: params.issueKey,
+                    comment: params.body,
+                    message: 'Usa confirm: true para publicar este comentario.',
+                  },
+                  null,
+                  2,
+                ),
+              },
+            ],
           }
         }
 
         const result = await client.addComment(params.issueKey, params.body)
 
         return {
-          content: [{
-            type: 'text' as const,
-            text: JSON.stringify({
-              success: true,
-              issueKey: params.issueKey,
-              commentId: result.id,
-            }, null, 2),
-          }],
+          content: [
+            {
+              type: 'text' as const,
+              text: JSON.stringify(
+                {
+                  success: true,
+                  issueKey: params.issueKey,
+                  commentId: result.id,
+                },
+                null,
+                2,
+              ),
+            },
+          ],
         }
       } catch (err) {
         return {

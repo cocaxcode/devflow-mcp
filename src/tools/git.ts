@@ -67,7 +67,14 @@ async function validateBranchRef(ref: string, cwd: string): Promise<string> {
 
 async function resolveMergeRef(ref: string, cwd: string): Promise<{ ref: string; branch: string }> {
   await validateBranchRef(ref, cwd)
-  const candidates = new Set([ref, `refs/${ref}`, `refs/tags/${ref}`, `refs/heads/${ref}`, `refs/remotes/${ref}`, `refs/remotes/${ref}/HEAD`])
+  const candidates = new Set([
+    ref,
+    `refs/${ref}`,
+    `refs/tags/${ref}`,
+    `refs/heads/${ref}`,
+    `refs/remotes/${ref}`,
+    `refs/remotes/${ref}/HEAD`,
+  ])
   const refs = (await gitExec(['for-each-ref', '--format=%(refname)'], cwd)).split('\n').filter((name) => candidates.has(name))
   if (refs.length !== 1) throw new Error('Referencia de rama ambigua o inexistente')
   const symbolic = await gitExecRaw(['symbolic-ref', '-q', refs[0]], cwd)
@@ -114,10 +121,12 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
         if (!status.clean) {
           return {
             isError: true,
-            content: [{
-              type: 'text' as const,
-              text: `Error: Hay cambios pendientes. Resuelve antes de crear la branch.\n\n${pendingChangesMessage(status)}`,
-            }],
+            content: [
+              {
+                type: 'text' as const,
+                text: `Error: Hay cambios pendientes. Resuelve antes de crear la branch.\n\n${pendingChangesMessage(status)}`,
+              },
+            ],
           }
         }
 
@@ -133,20 +142,26 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
         // Sin confirm → preview
         if (!params.confirm) {
           return {
-            content: [{
-              type: 'text' as const,
-              text: JSON.stringify(withWarnings({
-                preview: true,
-                branch: branchName,
-                baseBranch: config.baseBranch,
-                upstream: false,
-                actions: [
-                  ...(useRemote ? [`git ${fetchArgs.join(' ')}`] : []),
-                  `git ${switchArgs.join(' ')}`,
-                ],
-                message: 'Usa confirm: true para crear la branch.',
-              }, outcome), null, 2),
-            }],
+            content: [
+              {
+                type: 'text' as const,
+                text: JSON.stringify(
+                  withWarnings(
+                    {
+                      preview: true,
+                      branch: branchName,
+                      baseBranch: config.baseBranch,
+                      upstream: false,
+                      actions: [...(useRemote ? [`git ${fetchArgs.join(' ')}`] : []), `git ${switchArgs.join(' ')}`],
+                      message: 'Usa confirm: true para crear la branch.',
+                    },
+                    outcome,
+                  ),
+                  null,
+                  2,
+                ),
+              },
+            ],
           }
         }
 
@@ -166,16 +181,25 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
         await gitExec(switchArgs, cwd)
 
         return {
-          content: [{
-            type: 'text' as const,
-            text: JSON.stringify(withWarnings({
-              success: true,
-              branch: branchName,
-              baseBranch: config.baseBranch,
-              from: startPoint,
-              upstream: false,
-            }, outcome), null, 2),
-          }],
+          content: [
+            {
+              type: 'text' as const,
+              text: JSON.stringify(
+                withWarnings(
+                  {
+                    success: true,
+                    branch: branchName,
+                    baseBranch: config.baseBranch,
+                    from: startPoint,
+                    upstream: false,
+                  },
+                  outcome,
+                ),
+                null,
+                2,
+              ),
+            },
+          ],
         }
       } catch (err) {
         return {
@@ -199,7 +223,10 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
         const cwd = getProjectCwd(config)
         // Buscar en ramas locales y remotas
         if (!/^[A-Z][A-Z0-9_]+-\d+$/.test(params.issueKey)) throw new Error('Formato de issue key invalido. Formato esperado: PROJ-123')
-        const remotes = (await gitExec(['remote'], cwd)).split('\n').filter(Boolean).sort((a, b) => b.length - a.length)
+        const remotes = (await gitExec(['remote'], cwd))
+          .split('\n')
+          .filter(Boolean)
+          .sort((a, b) => b.length - a.length)
         const allBranches = await gitExec(['branch', '-a', '--format=%(refname)', '--list', `*${params.issueKey}*`], cwd)
         const branches = allBranches
           .split('\n')
@@ -216,18 +243,22 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
 
         if (branches.length === 0) {
           return {
-            content: [{
-              type: 'text' as const,
-              text: JSON.stringify({ found: false, issueKey: params.issueKey }, null, 2),
-            }],
+            content: [
+              {
+                type: 'text' as const,
+                text: JSON.stringify({ found: false, issueKey: params.issueKey }, null, 2),
+              },
+            ],
           }
         }
 
         return {
-          content: [{
-            type: 'text' as const,
-            text: JSON.stringify({ found: true, issueKey: params.issueKey, branches }, null, 2),
-          }],
+          content: [
+            {
+              type: 'text' as const,
+              text: JSON.stringify({ found: true, issueKey: params.issueKey, branches }, null, 2),
+            },
+          ],
         }
       } catch (err) {
         return {
@@ -257,17 +288,16 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
         if (!status.clean) {
           return {
             isError: true,
-            content: [{
-              type: 'text' as const,
-              text: `Error: Hay cambios pendientes. Resuelve antes de cambiar de rama.\n\n${pendingChangesMessage(status)}`,
-            }],
+            content: [
+              {
+                type: 'text' as const,
+                text: `Error: Hay cambios pendientes. Resuelve antes de cambiar de rama.\n\n${pendingChangesMessage(status)}`,
+              },
+            ],
           }
         }
 
-        const resolution = await gitExecRaw(
-          ['rev-parse', '--symbolic-full-name', '--verify', '--end-of-options', params.branch],
-          cwd,
-        )
+        const resolution = await gitExecRaw(['rev-parse', '--symbolic-full-name', '--verify', '--end-of-options', params.branch], cwd)
         let resolvedRef = resolution.stdout
         if (resolution.code !== 0) {
           const remotes = (await gitExec(['remote'], cwd)).split('\n').filter(Boolean)
@@ -295,10 +325,12 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
         const current = await getCurrentBranch(cwd)
 
         return {
-          content: [{
-            type: 'text' as const,
-            text: JSON.stringify({ success: true, branch: current }, null, 2),
-          }],
+          content: [
+            {
+              type: 'text' as const,
+              text: JSON.stringify({ success: true, branch: current }, null, 2),
+            },
+          ],
         }
       } catch (err) {
         return {
@@ -321,24 +353,35 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
         const branch = await getCurrentBranch(cwd)
         if (!branch) throw new Error('No hay rama actual (HEAD desacoplado)')
         const remote = projectRemote(config)
-        const result = await gitExecRaw(['pull', '--ff-only', '--no-tags', '--', remote, `refs/heads/${await validateBranchRef(`refs/heads/${branch}`, cwd)}`], cwd)
+        const result = await gitExecRaw(
+          ['pull', '--ff-only', '--no-tags', '--', remote, `refs/heads/${await validateBranchRef(`refs/heads/${branch}`, cwd)}`],
+          cwd,
+        )
         if (result.code !== 0) {
           const diverged = /not possible to fast-forward|diverg/i.test(result.stderr)
-          throw new Error(diverged
-            ? `La rama local y ${remote}/${branch} han divergido. Decide tu si hacer rebase o merge; df_pull solo hace fast-forward.`
-            : result.stderr || 'git pull fallo')
+          throw new Error(
+            diverged
+              ? `La rama local y ${remote}/${branch} han divergido. Decide tu si hacer rebase o merge; df_pull solo hace fast-forward.`
+              : result.stderr || 'git pull fallo',
+          )
         }
         const output = result.stdout
 
         return {
-          content: [{
-            type: 'text' as const,
-            text: JSON.stringify({
-              success: true,
-              branch,
-              output: output || 'Already up to date.',
-            }, null, 2),
-          }],
+          content: [
+            {
+              type: 'text' as const,
+              text: JSON.stringify(
+                {
+                  success: true,
+                  branch,
+                  output: output || 'Already up to date.',
+                },
+                null,
+                2,
+              ),
+            },
+          ],
         }
       } catch (err) {
         return {
@@ -367,24 +410,41 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
         // Reglas: no-merge-to-base, no-merge-from-dev y reglas declarativas
         const devBranches = ['int', 'integration', 'dev', 'develop', 'development']
         const outcome = await checkGitRules(storage, config, { tool: 'df_merge', branch: source.branch }, [
-          { name: 'no-merge-to-base', violated: currentBranch === await validateBranchRef(config.baseBranch, cwd), message: `No se puede mergear directamente a '${config.baseBranch}'. Usa un PR/MR.` },
-          { name: 'no-merge-from-dev', violated: devBranches.includes(source.branch), message: `No se puede mergear '${params.branch}' hacia '${currentBranch}'. Las ramas de desarrollo solo reciben merges, no se sacan de ellas.` },
+          {
+            name: 'no-merge-to-base',
+            violated: currentBranch === (await validateBranchRef(config.baseBranch, cwd)),
+            message: `No se puede mergear directamente a '${config.baseBranch}'. Usa un PR/MR.`,
+          },
+          {
+            name: 'no-merge-from-dev',
+            violated: devBranches.includes(source.branch),
+            message: `No se puede mergear '${params.branch}' hacia '${currentBranch}'. Las ramas de desarrollo solo reciben merges, no se sacan de ellas.`,
+          },
         ])
         if (outcome.blocked) return blockedResult(outcome.blocked)
 
         // Sin confirm → preview
         if (!params.confirm) {
           return {
-            content: [{
-              type: 'text' as const,
-              text: JSON.stringify(withWarnings({
-                preview: true,
-                action: `git merge ${params.branch}`,
-                into: currentBranch,
-                from: params.branch,
-                message: 'Usa confirm: true para ejecutar el merge.',
-              }, outcome), null, 2),
-            }],
+            content: [
+              {
+                type: 'text' as const,
+                text: JSON.stringify(
+                  withWarnings(
+                    {
+                      preview: true,
+                      action: `git merge ${params.branch}`,
+                      into: currentBranch,
+                      from: params.branch,
+                      message: 'Usa confirm: true para ejecutar el merge.',
+                    },
+                    outcome,
+                  ),
+                  null,
+                  2,
+                ),
+              },
+            ],
           }
         }
 
@@ -394,47 +454,62 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
         // Merge limpio
         if (result.code === 0) {
           return {
-            content: [{
-              type: 'text' as const,
-              text: JSON.stringify(withWarnings({
-                success: true,
-                into: currentBranch,
-                from: params.branch,
-                output: result.stdout || 'Merge completado.',
-              }, outcome), null, 2),
-            }],
+            content: [
+              {
+                type: 'text' as const,
+                text: JSON.stringify(
+                  withWarnings(
+                    {
+                      success: true,
+                      into: currentBranch,
+                      from: params.branch,
+                      output: result.stdout || 'Merge completado.',
+                    },
+                    outcome,
+                  ),
+                  null,
+                  2,
+                ),
+              },
+            ],
           }
         }
 
         // Posible conflicto — listar archivos en conflicto
         const conflictResult = await gitExecRaw(['diff', '--name-only', '--diff-filter=U'], cwd)
-        const conflictedFiles = conflictResult.stdout
-          .split('\n')
-          .filter(Boolean)
+        const conflictedFiles = conflictResult.stdout.split('\n').filter(Boolean)
 
         if (conflictedFiles.length > 0) {
           return {
             isError: true,
-            content: [{
-              type: 'text' as const,
-              text: JSON.stringify({
-                conflict: true,
-                into: currentBranch,
-                from: params.branch,
-                conflictedFiles,
-                message: 'Hay conflictos en el merge. Resuelve los archivos listados, haz git add y git commit para completar.',
-              }, null, 2),
-            }],
+            content: [
+              {
+                type: 'text' as const,
+                text: JSON.stringify(
+                  {
+                    conflict: true,
+                    into: currentBranch,
+                    from: params.branch,
+                    conflictedFiles,
+                    message: 'Hay conflictos en el merge. Resuelve los archivos listados, haz git add y git commit para completar.',
+                  },
+                  null,
+                  2,
+                ),
+              },
+            ],
           }
         }
 
         // Otro error de merge
         return {
           isError: true,
-          content: [{
-            type: 'text' as const,
-            text: `Error en merge: ${result.stderr || result.stdout}`,
-          }],
+          content: [
+            {
+              type: 'text' as const,
+              text: `Error en merge: ${result.stderr || result.stdout}`,
+            },
+          ],
         }
       } catch (err) {
         return {
@@ -462,7 +537,7 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
         // Upstream config (branch.<name>.remote/merge) is ignored on purpose: always same-name branch on origin.
         const remote = projectRemote(config)
         if (!branch) throw new Error('No hay rama actual (HEAD desacoplado)')
-        if (!await hasRemote(remote, cwd)) throw new Error(`No existe el remote '${remote}'`)
+        if (!(await hasRemote(remote, cwd))) throw new Error(`No existe el remote '${remote}'`)
         const destination = `refs/heads/${branch}`
         if (destination !== `refs/heads/${await validateBranchRef(destination, cwd)}`) {
           throw new Error('Destino de push invalido')
@@ -471,7 +546,11 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
         // Reglas: no-merge-to-base y reglas declarativas
         const baseBranch = await validateBranchRef(config.baseBranch, cwd)
         const outcome = await checkGitRules(storage, config, { tool: 'df_push', branch }, [
-          { name: 'no-merge-to-base', violated: branch === baseBranch || destination === `refs/heads/${baseBranch}`, message: `No se puede pushear directamente a '${config.baseBranch}'. Usa una branch y crea un PR/MR.` },
+          {
+            name: 'no-merge-to-base',
+            violated: branch === baseBranch || destination === `refs/heads/${baseBranch}`,
+            message: `No se puede pushear directamente a '${config.baseBranch}'. Usa una branch y crea un PR/MR.`,
+          },
         ])
         if (outcome.blocked) return blockedResult(outcome.blocked)
 
@@ -479,57 +558,86 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
         if (status.uncommittedFiles.length > 0) {
           return {
             isError: true,
-            content: [{
-              type: 'text' as const,
-              text: `Error: Hay archivos sin commitear. Haz commit antes de push.\n\n${status.uncommittedFiles.join('\n')}`,
-            }],
+            content: [
+              {
+                type: 'text' as const,
+                text: `Error: Hay archivos sin commitear. Haz commit antes de push.\n\n${status.uncommittedFiles.join('\n')}`,
+              },
+            ],
           }
         }
 
         const commits = await getCommitsToPush(remote, branch, cwd)
         if (commits.length === 0) {
           return {
-            content: [{
-              type: 'text' as const,
-              text: JSON.stringify({
-                skipped: true,
-                branch,
-                message: 'No hay commits pendientes de push.',
-              }, null, 2),
-            }],
+            content: [
+              {
+                type: 'text' as const,
+                text: JSON.stringify(
+                  {
+                    skipped: true,
+                    branch,
+                    message: 'No hay commits pendientes de push.',
+                  },
+                  null,
+                  2,
+                ),
+              },
+            ],
           }
         }
 
         // Sin confirm → preview
         if (!params.confirm) {
           return {
-            content: [{
-              type: 'text' as const,
-              text: JSON.stringify(withWarnings({
-                preview: true,
-                branch,
-                commits,
-                upstream: false,
-                action: `git push --no-follow-tags --recurse-submodules=no ${remote} refs/heads/${branch}:${destination}`,
-                message: 'Usa confirm: true para ejecutar el push.',
-              }, outcome), null, 2),
-            }],
+            content: [
+              {
+                type: 'text' as const,
+                text: JSON.stringify(
+                  withWarnings(
+                    {
+                      preview: true,
+                      branch,
+                      commits,
+                      upstream: false,
+                      action: `git push --no-follow-tags --recurse-submodules=no ${remote} refs/heads/${branch}:${destination}`,
+                      message: 'Usa confirm: true para ejecutar el push.',
+                    },
+                    outcome,
+                  ),
+                  null,
+                  2,
+                ),
+              },
+            ],
           }
         }
 
         // Con confirm → ejecutar
-        const output = await gitExec(['push', '--no-follow-tags', '--recurse-submodules=no', '--', remote, `refs/heads/${branch}:${destination}`], cwd)
+        const output = await gitExec(
+          ['push', '--no-follow-tags', '--recurse-submodules=no', '--', remote, `refs/heads/${branch}:${destination}`],
+          cwd,
+        )
 
         return {
-          content: [{
-            type: 'text' as const,
-            text: JSON.stringify(withWarnings({
-              success: true,
-              branch,
-              pushedCommits: commits.length,
-              output: output || 'Push completado.',
-            }, outcome), null, 2),
-          }],
+          content: [
+            {
+              type: 'text' as const,
+              text: JSON.stringify(
+                withWarnings(
+                  {
+                    success: true,
+                    branch,
+                    pushedCommits: commits.length,
+                    output: output || 'Push completado.',
+                  },
+                  outcome,
+                ),
+                null,
+                2,
+              ),
+            },
+          ],
         }
       } catch (err) {
         return {
@@ -563,13 +671,15 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
         const target = await validateBranchRef(`refs/heads/${params.base ?? config.baseBranch}`, cwd)
 
         // Validar que no estemos en la rama base / destino
-        if (currentBranch === await validateBranchRef(config.baseBranch, cwd) || currentBranch === target) {
+        if (currentBranch === (await validateBranchRef(config.baseBranch, cwd)) || currentBranch === target) {
           return {
             isError: true,
-            content: [{
-              type: 'text' as const,
-              text: `Error: No se puede crear un PR/MR desde '${currentBranch}' hacia '${target}'.`,
-            }],
+            content: [
+              {
+                type: 'text' as const,
+                text: `Error: No se puede crear un PR/MR desde '${currentBranch}' hacia '${target}'.`,
+              },
+            ],
           }
         }
 
@@ -577,10 +687,12 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
         if (pending.length > 0) {
           return {
             isError: true,
-            content: [{
-              type: 'text' as const,
-              text: `Error: La rama tiene commits sin subir a ${remote}. Usa df_push antes de crear el PR/MR.\n\n${pending.join('\n')}`,
-            }],
+            content: [
+              {
+                type: 'text' as const,
+                text: `Error: La rama tiene commits sin subir a ${remote}. Usa df_push antes de crear el PR/MR.\n\n${pending.join('\n')}`,
+              },
+            ],
           }
         }
 
@@ -597,15 +709,21 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
         if (existing) {
           return {
             isError: true,
-            content: [{
-              type: 'text' as const,
-              text: JSON.stringify({
-                error: 'Ya existe un PR/MR para esta rama',
-                url: existing.url,
-                title: existing.title,
-                state: existing.state,
-              }, null, 2),
-            }],
+            content: [
+              {
+                type: 'text' as const,
+                text: JSON.stringify(
+                  {
+                    error: 'Ya existe un PR/MR para esta rama',
+                    url: existing.url,
+                    title: existing.title,
+                    state: existing.state,
+                  },
+                  null,
+                  2,
+                ),
+              },
+            ],
           }
         }
 
@@ -621,35 +739,50 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
 
         if (!params.confirm) {
           return {
-            content: [{
-              type: 'text' as const,
-              text: JSON.stringify(withWarnings({
-                preview: true,
-                provider: config.gitProvider,
-                issueKey,
-                ...request,
-                message: 'Usa confirm: true para crear el PR/MR.',
-              }, outcome), null, 2),
-            }],
+            content: [
+              {
+                type: 'text' as const,
+                text: JSON.stringify(
+                  withWarnings(
+                    {
+                      preview: true,
+                      provider: config.gitProvider,
+                      issueKey,
+                      ...request,
+                      message: 'Usa confirm: true para crear el PR/MR.',
+                    },
+                    outcome,
+                  ),
+                  null,
+                  2,
+                ),
+              },
+            ],
           }
         }
 
         const result = await gitClient.createPullRequest(request)
 
         return {
-          content: [{
-            type: 'text' as const,
-            text: JSON.stringify({
-              success: true,
-              provider: result.provider,
-              url: result.url,
-              number: result.number ?? result.iid,
-              title: result.title,
-              base: target,
-              issueKey,
-              ...(result.warnings || outcome.warnings.length ? { warnings: [...(result.warnings ?? []), ...outcome.warnings] } : {}),
-            }, null, 2),
-          }],
+          content: [
+            {
+              type: 'text' as const,
+              text: JSON.stringify(
+                {
+                  success: true,
+                  provider: result.provider,
+                  url: result.url,
+                  number: result.number ?? result.iid,
+                  title: result.title,
+                  base: target,
+                  issueKey,
+                  ...(result.warnings || outcome.warnings.length ? { warnings: [...(result.warnings ?? []), ...outcome.warnings] } : {}),
+                },
+                null,
+                2,
+              ),
+            },
+          ],
         }
       } catch (err) {
         return {
@@ -675,10 +808,12 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
         if (!branch) throw new Error('No hay rama actual (HEAD desacoplado)')
         const status = await createGitProviderClient(config).getPullRequestStatus(branch)
         return {
-          content: [{
-            type: 'text' as const,
-            text: JSON.stringify(status ?? { found: false, branch }, null, 2),
-          }],
+          content: [
+            {
+              type: 'text' as const,
+              text: JSON.stringify(status ?? { found: false, branch }, null, 2),
+            },
+          ],
         }
       } catch (err) {
         return {

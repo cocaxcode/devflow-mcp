@@ -1,13 +1,7 @@
 export const DOWNLOAD_LIMIT = 100 * 1024 * 1024
 import type { ProjectConfig, JiraIssue, JiraTransition } from '../types.js'
 import { resolveSecret } from '../secrets.js'
-import type {
-  JiraServerInfo,
-  JiraIssueResponse,
-  JiraSearchResponse,
-  JiraTransitionsResponse,
-  JiraMyselfResponse,
-} from './types.js'
+import type { JiraServerInfo, JiraIssueResponse, JiraSearchResponse, JiraTransitionsResponse, JiraMyselfResponse } from './types.js'
 
 export class JiraClient {
   private readonly baseUrl: string
@@ -33,20 +27,38 @@ export class JiraClient {
     return `Bearer ${resolveSecret(config.jiraAuth.pat)}`
   }
 
-  async getAttachments(issueKey: string): Promise<Array<{ id: string; filename: string; size: number; mimeType: string; content: string }>> {
+  async getAttachments(
+    issueKey: string,
+  ): Promise<Array<{ id: string; filename: string; size: number; mimeType: string; content: string }>> {
     if (!/^[A-Z][A-Z0-9_]+-\d+$/.test(issueKey)) throw new Error('Issue key invalido')
-    const issue = await this.request<{ key: string; fields?: { attachment?: Array<{ id: string; filename: string; size: number; mimeType: string; content: string }> } }>('GET', `/rest/api/${this.apiVersion}/issue/${issueKey}?fields=attachment`)
+    const issue = await this.request<{
+      key: string
+      fields?: { attachment?: Array<{ id: string; filename: string; size: number; mimeType: string; content: string }> }
+    }>('GET', `/rest/api/${this.apiVersion}/issue/${issueKey}?fields=attachment`)
     if (issue.key !== issueKey || !Array.isArray(issue.fields?.attachment)) throw new Error('No se pudo verificar el ticket y sus adjuntos')
-    return issue.fields.attachment.map(a => {
+    return issue.fields.attachment.map((a) => {
       const id: unknown = a.id
-      if (!((typeof id === 'string' && /^\d+$/.test(id)) || (typeof id === 'number' && Number.isSafeInteger(id) && id >= 0)) || typeof a.filename !== 'string' || !a.filename.trim() || a.filename.length > 255 || typeof a.content !== 'string' || !Number.isSafeInteger(a.size) || a.size < 0 || typeof a.mimeType !== 'string') throw new Error('Metadatos de adjunto invalidos')
+      if (
+        !((typeof id === 'string' && /^\d+$/.test(id)) || (typeof id === 'number' && Number.isSafeInteger(id) && id >= 0)) ||
+        typeof a.filename !== 'string' ||
+        !a.filename.trim() ||
+        a.filename.length > 255 ||
+        typeof a.content !== 'string' ||
+        !Number.isSafeInteger(a.size) ||
+        a.size < 0 ||
+        typeof a.mimeType !== 'string'
+      )
+        throw new Error('Metadatos de adjunto invalidos')
       return { id: String(id), filename: a.filename, size: a.size, mimeType: a.mimeType, content: a.content }
     })
   }
 
-  async downloadAttachment(issueKey: string, attachmentId: string): Promise<{ attachment: Awaited<ReturnType<JiraClient['getAttachments']>>[number]; bytes: Buffer }> {
+  async downloadAttachment(
+    issueKey: string,
+    attachmentId: string,
+  ): Promise<{ attachment: Awaited<ReturnType<JiraClient['getAttachments']>>[number]; bytes: Buffer }> {
     if (!/^\d+$/.test(attachmentId)) throw new Error('ID invalido')
-    const attachment = (await this.getAttachments(issueKey)).find(a => a.id === attachmentId)
+    const attachment = (await this.getAttachments(issueKey)).find((a) => a.id === attachmentId)
     if (!attachment) throw new Error('Adjunto no pertenece al ticket')
     const limit = DOWNLOAD_LIMIT
     if (attachment.size > limit) throw new Error('Adjunto excede limite 100 MiB')
@@ -55,21 +67,50 @@ export class JiraClient {
     const signal = AbortSignal.timeout(180_000)
     for (let hop = 0; hop <= 3; hop++) {
       const sameOrigin = url.origin === base.origin
-      if (url.protocol !== 'https:' || url.username || url.password || (!sameOrigin && (this.apiVersion !== '3' || !['api.media.atlassian.com', 'attachment-cdn.atlassian.com'].includes(url.hostname) || (url.port && url.port !== '443')))) throw new Error('Redireccion de adjunto no permitida')
+      if (
+        url.protocol !== 'https:' ||
+        url.username ||
+        url.password ||
+        (!sameOrigin &&
+          (this.apiVersion !== '3' ||
+            !['api.media.atlassian.com', 'attachment-cdn.atlassian.com'].includes(url.hostname) ||
+            (url.port && url.port !== '443')))
+      )
+        throw new Error('Redireccion de adjunto no permitida')
       const res = await fetch(url.href, { headers: sameOrigin ? { Authorization: this.authHeader } : {}, redirect: 'manual', signal })
-      if ([301,302,303,307,308].includes(res.status)) {
-        const location = res.headers.get('location'); await res.body?.cancel()
+      if ([301, 302, 303, 307, 308].includes(res.status)) {
+        const location = res.headers.get('location')
+        await res.body?.cancel()
         if (!location) throw new Error('Redireccion sin destino')
-        url = new URL(location, url); continue
+        url = new URL(location, url)
+        continue
       }
-      if (!res.ok) { await res.body?.cancel(); throw new Error(`Descarga Jira HTTP ${res.status}`) }
-      if (Number(res.headers.get('content-length')) > limit) { await res.body?.cancel(); throw new Error('Descarga excede limite 100 MiB') }
+      if (!res.ok) {
+        await res.body?.cancel()
+        throw new Error(`Descarga Jira HTTP ${res.status}`)
+      }
+      if (Number(res.headers.get('content-length')) > limit) {
+        await res.body?.cancel()
+        throw new Error('Descarga excede limite 100 MiB')
+      }
       const reader = res.body?.getReader()
       if (!reader) throw new Error('Descarga sin contenido')
-      const chunks: Uint8Array[] = []; let size = 0
+      const chunks: Uint8Array[] = []
+      let size = 0
       try {
-        while (true) { const {value, done} = await reader.read(); if (done) break; size += value.byteLength; if (size > limit) throw new Error('Descarga excede limite 100 MiB'); chunks.push(value) }
-      } catch (err) { await reader.cancel().catch(() => {}); throw err } finally { reader.releaseLock() }
+        while (true) {
+          const { value, done } = await reader.read()
+          if (done) break
+          size += value.byteLength
+          if (size > limit) throw new Error('Descarga excede limite 100 MiB')
+          chunks.push(value)
+        }
+      } catch (err) {
+        await reader.cancel().catch(() => {})
+        throw err
+      } finally {
+        reader.releaseLock()
+      }
       if (size !== attachment.size) throw new Error('Tamano descargado no coincide con metadatos')
       return { attachment, bytes: Buffer.concat(chunks) }
     }
@@ -82,50 +123,76 @@ export class JiraClient {
    */
   async attachmentMediaId(issueKey: string, attachmentId: string): Promise<string> {
     if (this.apiVersion !== '3' || !/^\d+$/.test(attachmentId)) throw new Error('Media requiere Cloud e ID valido')
-    if (!(await this.getAttachments(issueKey)).some(a => a.id === attachmentId)) throw new Error('Adjunto no pertenece al ticket')
+    if (!(await this.getAttachments(issueKey)).some((a) => a.id === attachmentId)) throw new Error('Adjunto no pertenece al ticket')
     let res: Response
     try {
       res = await fetch(`${this.baseUrl}/rest/api/3/attachment/content/${attachmentId}?redirect=true`, {
-        headers: { Authorization: this.authHeader }, redirect: 'manual', signal: AbortSignal.timeout(180_000),
+        headers: { Authorization: this.authHeader },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(180_000),
       })
-    } catch { throw new Error('No se pudo resolver media UUID; sin fallback a links') }
+    } catch {
+      throw new Error('No se pudo resolver media UUID; sin fallback a links')
+    }
     const location = res.headers.get('location')
     await res.body?.cancel()
-    if (![301,302,303,307,308].includes(res.status) || !location) throw new Error('Media UUID no disponible en redirect autenticado; sin fallback a links')
+    if (![301, 302, 303, 307, 308].includes(res.status) || !location)
+      throw new Error('Media UUID no disponible en redirect autenticado; sin fallback a links')
     let url: URL
-    try { url = new URL(location) } catch { throw new Error('Redirect media invalido') }
+    try {
+      url = new URL(location)
+    } catch {
+      throw new Error('Redirect media invalido')
+    }
     const match = /^\/file\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(?:binary|image)$/i.exec(url.pathname)
-    if (url.protocol !== 'https:' || url.hostname !== 'api.media.atlassian.com' || url.port || url.username || url.password || !match) throw new Error('Redirect media no soportado; sin fallback a links')
+    if (url.protocol !== 'https:' || url.hostname !== 'api.media.atlassian.com' || url.port || url.username || url.password || !match)
+      throw new Error('Redirect media no soportado; sin fallback a links')
     return match[1]
   }
 
-  async uploadAttachment(issueKey: string, filename: string, mimeType: string, bytes: Uint8Array): Promise<Array<{id:string}>> {
+  async uploadAttachment(issueKey: string, filename: string, mimeType: string, bytes: Uint8Array): Promise<Array<{ id: string }>> {
     if (!/^[A-Z][A-Z0-9_]+-\d+$/.test(issueKey)) throw new Error('Issue key invalido')
     const form = new FormData()
-    form.append('file', new Blob([new Uint8Array(bytes)], {type:mimeType}), filename)
-    const response = await this.request<Array<{id: unknown}>>('POST', `/rest/api/${this.apiVersion}/issue/${issueKey}/attachments`, form)
+    form.append('file', new Blob([new Uint8Array(bytes)], { type: mimeType }), filename)
+    const response = await this.request<Array<{ id: unknown }>>('POST', `/rest/api/${this.apiVersion}/issue/${issueKey}/attachments`, form)
     if (!Array.isArray(response)) throw new Error('POST enviado sin metadatos verificables')
-    return response.map(a => {
-      if (!a || !((typeof a.id === 'string' && /^\d+$/.test(a.id)) || (typeof a.id === 'number' && Number.isSafeInteger(a.id) && a.id >= 0))) throw new Error('POST enviado sin ID verificable')
-      return {id:String(a.id)}
+    return response.map((a) => {
+      if (
+        !a ||
+        !((typeof a.id === 'string' && /^\d+$/.test(a.id)) || (typeof a.id === 'number' && Number.isSafeInteger(a.id) && a.id >= 0))
+      )
+        throw new Error('POST enviado sin ID verificable')
+      return { id: String(a.id) }
     })
   }
 
-  attachmentUrl(attachment: {id:string;content:string}): string {
+  attachmentUrl(attachment: { id: string; content: string }): string {
     const base = new URL(this.baseUrl)
     const url = new URL(attachment.content)
     const prefix = base.pathname.replace(/\/$/, '')
-    const allowedPath = url.pathname.startsWith(`${prefix}/secure/attachment/${attachment.id}/`) || url.pathname === `${prefix}/rest/api/${this.apiVersion}/attachment/content/${attachment.id}` || (this.apiVersion === '3' && prefix === '' && url.pathname === `/jira/rest/api/3/attachment/content/${attachment.id}`)
-    if (!/^\d+$/.test(attachment.id) || url.protocol !== 'https:' || url.username || url.password || url.origin !== base.origin || !allowedPath || /[\[\]|\r\n]/.test(url.href)) throw new Error('URL de adjunto fuera del endpoint Jira verificado')
+    const allowedPath =
+      url.pathname.startsWith(`${prefix}/secure/attachment/${attachment.id}/`) ||
+      url.pathname === `${prefix}/rest/api/${this.apiVersion}/attachment/content/${attachment.id}` ||
+      (this.apiVersion === '3' && prefix === '' && url.pathname === `/jira/rest/api/3/attachment/content/${attachment.id}`)
+    if (
+      !/^\d+$/.test(attachment.id) ||
+      url.protocol !== 'https:' ||
+      url.username ||
+      url.password ||
+      url.origin !== base.origin ||
+      !allowedPath ||
+      /[\[\]|\r\n]/.test(url.href)
+    )
+      throw new Error('URL de adjunto fuera del endpoint Jira verificado')
     return url.href
   }
 
-  async addAttachmentComment(issueKey:string, body:unknown):Promise<{id:string}> {
+  async addAttachmentComment(issueKey: string, body: unknown): Promise<{ id: string }> {
     if (!/^[A-Z][A-Z0-9_]+-\d+$/.test(issueKey)) throw new Error('Issue key invalido')
-    return this.request('POST', `/rest/api/${this.apiVersion}/issue/${issueKey}/comment`, {body})
+    return this.request('POST', `/rest/api/${this.apiVersion}/issue/${issueKey}/comment`, { body })
   }
 
-  async getAttachmentComment(issueKey:string, commentId:string):Promise<{id:string;body:unknown}> {
+  async getAttachmentComment(issueKey: string, commentId: string): Promise<{ id: string; body: unknown }> {
     if (!/^[A-Z][A-Z0-9_]+-\d+$/.test(issueKey) || !/^\d+$/.test(commentId)) throw new Error('ID invalido')
     return this.request('GET', `/rest/api/${this.apiVersion}/issue/${issueKey}/comment/${commentId}`)
   }
@@ -147,9 +214,13 @@ export class JiraClient {
   async getAssignedChecklistRaw(issueKey: string, fieldId: string): Promise<string> {
     if (!/^customfield_\d+$/.test(fieldId)) throw new Error('fieldId invalido')
     const user = await this.request<JiraMyselfResponse>('GET', '/rest/api/2/myself')
-    const issue = await this.request<{ fields?: Record<string, unknown> & { assignee?: { name?: string } } }>('GET', `/rest/api/2/issue/${issueKey}?fields=${fieldId},assignee`)
+    const issue = await this.request<{ fields?: Record<string, unknown> & { assignee?: { name?: string } } }>(
+      'GET',
+      `/rest/api/2/issue/${issueKey}?fields=${fieldId},assignee`,
+    )
     const owner = issue.fields?.assignee?.name
-    if (typeof user.name !== 'string' || !user.name.trim() || typeof owner !== 'string' || !owner.trim() || owner !== user.name) throw new Error('Solo se puede editar un issue asignado al usuario actual con identidad verificable')
+    if (typeof user.name !== 'string' || !user.name.trim() || typeof owner !== 'string' || !owner.trim() || owner !== user.name)
+      throw new Error('Solo se puede editar un issue asignado al usuario actual con identidad verificable')
     const raw = issue.fields?.[fieldId]
     if (typeof raw !== 'string') throw new Error('El campo checklist debe ser string; ausente/null no se asume vacio')
     return raw
@@ -174,25 +245,13 @@ export class JiraClient {
         maxResults: String(maxResults),
         fields: 'summary,status,priority,assignee,reporter,labels,updated,created',
       })
-      response = await this.request<JiraSearchResponse>(
-        'GET',
-        `/rest/api/3/search/jql?${params}`,
-      )
+      response = await this.request<JiraSearchResponse>('GET', `/rest/api/3/search/jql?${params}`)
     } else {
       // Jira Server — usa /rest/api/2/search (POST)
       response = await this.request<JiraSearchResponse>('POST', '/rest/api/2/search', {
         jql,
         maxResults,
-        fields: [
-          'summary',
-          'status',
-          'priority',
-          'assignee',
-          'reporter',
-          'labels',
-          'updated',
-          'created',
-        ],
+        fields: ['summary', 'status', 'priority', 'assignee', 'reporter', 'labels', 'updated', 'created'],
       })
     }
 
@@ -200,10 +259,7 @@ export class JiraClient {
   }
 
   async getIssue(issueKey: string): Promise<JiraIssue> {
-    const response = await this.request<JiraIssueResponse>(
-      'GET',
-      `/rest/api/${this.apiVersion}/issue/${issueKey}`,
-    )
+    const response = await this.request<JiraIssueResponse>('GET', `/rest/api/${this.apiVersion}/issue/${issueKey}`)
     return this.mapIssue(response)
   }
 
@@ -221,7 +277,13 @@ export class JiraClient {
     const assignee = issue.fields?.assignee
     const assigneeId = this.apiVersion === '3' ? assignee?.accountId : assignee?.name
     const currentId = this.apiVersion === '3' ? currentUser.accountId : currentUser.name
-    if (typeof assigneeId !== 'string' || !assigneeId.trim() || typeof currentId !== 'string' || !currentId.trim() || assigneeId !== currentId) {
+    if (
+      typeof assigneeId !== 'string' ||
+      !assigneeId.trim() ||
+      typeof currentId !== 'string' ||
+      !currentId.trim() ||
+      assigneeId !== currentId
+    ) {
       throw new Error('Solo se puede editar un issue asignado al usuario actual con identidad verificable')
     }
     if (!issue.fields || !Object.prototype.hasOwnProperty.call(issue.fields, 'description')) {
@@ -240,8 +302,13 @@ export class JiraClient {
     const assignee = issue.fields?.assignee
     const assigneeId = this.apiVersion === '3' ? assignee?.accountId : assignee?.name
     const currentId = this.apiVersion === '3' ? currentUser.accountId : currentUser.name
-    return typeof assigneeId === 'string' && assigneeId.trim().length > 0 &&
-      typeof currentId === 'string' && currentId.trim().length > 0 && assigneeId === currentId
+    return (
+      typeof assigneeId === 'string' &&
+      assigneeId.trim().length > 0 &&
+      typeof currentId === 'string' &&
+      currentId.trim().length > 0 &&
+      assigneeId === currentId
+    )
   }
 
   async updateRawDescription(issueKey: string, description: unknown): Promise<void> {
@@ -249,22 +316,22 @@ export class JiraClient {
   }
 
   async updateDescription(issueKey: string, description: string): Promise<void> {
-    const value = this.apiVersion === '3'
-      ? {
-          type: 'doc', version: 1,
-          content: description.split(/\r\n|\r|\n/).map((line) => ({
-            type: 'paragraph', content: line ? [{ type: 'text', text: line }] : [],
-          })),
-        }
-      : description
+    const value =
+      this.apiVersion === '3'
+        ? {
+            type: 'doc',
+            version: 1,
+            content: description.split(/\r\n|\r|\n/).map((line) => ({
+              type: 'paragraph',
+              content: line ? [{ type: 'text', text: line }] : [],
+            })),
+          }
+        : description
     await this.request('PUT', `/rest/api/${this.apiVersion}/issue/${issueKey}`, { fields: { description: value } })
   }
 
   async getTransitions(issueKey: string): Promise<JiraTransition[]> {
-    const response = await this.request<JiraTransitionsResponse>(
-      'GET',
-      `/rest/api/${this.apiVersion}/issue/${issueKey}/transitions`,
-    )
+    const response = await this.request<JiraTransitionsResponse>('GET', `/rest/api/${this.apiVersion}/issue/${issueKey}/transitions`)
     return response.transitions.map((t) => ({
       id: t.id,
       name: t.name,
@@ -273,60 +340,56 @@ export class JiraClient {
   }
 
   async transitionIssue(issueKey: string, transitionId: string): Promise<void> {
-    await this.request(
-      'POST',
-      `/rest/api/${this.apiVersion}/issue/${issueKey}/transitions`,
-      { transition: { id: transitionId } },
-    )
+    await this.request('POST', `/rest/api/${this.apiVersion}/issue/${issueKey}/transitions`, { transition: { id: transitionId } })
   }
 
   async addComment(issueKey: string, body: string): Promise<{ id: string; body: string }> {
     // Cloud v3 usa ADF, Server v2 usa string plano
-    const commentBody = this.apiVersion === '3'
-      ? { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: body }] }] }
-      : body
+    const commentBody =
+      this.apiVersion === '3'
+        ? { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: body }] }] }
+        : body
 
-    const response = await this.request<{ id: string; body: unknown }>(
-      'POST',
-      `/rest/api/${this.apiVersion}/issue/${issueKey}/comment`,
-      { body: commentBody },
-    )
+    const response = await this.request<{ id: string; body: unknown }>('POST', `/rest/api/${this.apiVersion}/issue/${issueKey}/comment`, {
+      body: commentBody,
+    })
 
     return { id: response.id, body }
   }
 
   async assignIssue(issueKey: string, accountId: string): Promise<void> {
     // Cloud usa accountId, Server usa name
-    const body = this.apiVersion === '3'
-      ? { accountId }
-      : { name: accountId }
-    await this.request(
-      'PUT',
-      `/rest/api/${this.apiVersion}/issue/${issueKey}/assignee`,
-      body,
-    )
+    const body = this.apiVersion === '3' ? { accountId } : { name: accountId }
+    await this.request('PUT', `/rest/api/${this.apiVersion}/issue/${issueKey}/assignee`, body)
   }
 
   /** Log work. Jira requires started as yyyy-MM-dd'T'HH:mm:ss.SSSZ (local offset). */
-  async addWorklog(issueKey: string, timeSpentSeconds: number, started: Date, comment?: string): Promise<{ id: string; timeSpent?: string }> {
+  async addWorklog(
+    issueKey: string,
+    timeSpentSeconds: number,
+    started: Date,
+    comment?: string,
+  ): Promise<{ id: string; timeSpent?: string }> {
     const pad = (n: number, w = 2) => String(Math.abs(n)).padStart(w, '0')
     const offset = -started.getTimezoneOffset()
     const startedStr = `${started.getFullYear()}-${pad(started.getMonth() + 1)}-${pad(started.getDate())}T${pad(started.getHours())}:${pad(started.getMinutes())}:${pad(started.getSeconds())}.${pad(started.getMilliseconds(), 3)}${offset >= 0 ? '+' : '-'}${pad(Math.floor(Math.abs(offset) / 60))}${pad(Math.abs(offset) % 60)}`
     const body: Record<string, unknown> = { timeSpentSeconds, started: startedStr }
     if (comment) {
-      body.comment = this.apiVersion === '3'
-        ? { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: comment }] }] }
-        : comment
+      body.comment =
+        this.apiVersion === '3'
+          ? { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: comment }] }] }
+          : comment
     }
-    const res = await this.request<{ id: string; timeSpent?: string }>('POST', `/rest/api/${this.apiVersion}/issue/${issueKey}/worklog`, body)
+    const res = await this.request<{ id: string; timeSpent?: string }>(
+      'POST',
+      `/rest/api/${this.apiVersion}/issue/${issueKey}/worklog`,
+      body,
+    )
     return { id: String(res?.id ?? ''), timeSpent: res?.timeSpent }
   }
 
   async getCurrentUser(): Promise<{ accountId: string; displayName: string }> {
-    const response = await this.request<JiraMyselfResponse>(
-      'GET',
-      `/rest/api/${this.apiVersion}/myself`,
-    )
+    const response = await this.request<JiraMyselfResponse>('GET', `/rest/api/${this.apiVersion}/myself`)
     // Cloud usa accountId, Server usa name
     return {
       accountId: response.accountId ?? response.name ?? response.displayName,
@@ -336,10 +399,7 @@ export class JiraClient {
 
   // ── Static: detect Jira type from serverInfo ──
 
-  static async detect(
-    jiraUrl: string,
-    authHeader: string,
-  ): Promise<{ jiraType: 'cloud' | 'server'; jiraApiVersion: '2' | '3' }> {
+  static async detect(jiraUrl: string, authHeader: string): Promise<{ jiraType: 'cloud' | 'server'; jiraApiVersion: '2' | '3' }> {
     const cleanUrl = jiraUrl.replace(/\/+$/, '')
     if (!/^https:\/\//i.test(cleanUrl)) {
       throw new Error('La URL de Jira debe usar HTTPS para proteger las credenciales.')
@@ -448,11 +508,13 @@ export class JiraClient {
       status: { name: f.status?.name ?? 'Unknown', id: f.status?.id ?? '0' },
       priority: { name: f.priority?.name ?? 'None', id: f.priority?.id ?? '0' },
       assignee: f.assignee
-        ? { accountId: f.assignee.accountId ?? f.assignee.name ?? f.assignee.displayName, displayName: f.assignee.displayName, emailAddress: f.assignee.emailAddress }
+        ? {
+            accountId: f.assignee.accountId ?? f.assignee.name ?? f.assignee.displayName,
+            displayName: f.assignee.displayName,
+            emailAddress: f.assignee.emailAddress,
+          }
         : null,
-      reporter: f.reporter
-        ? { displayName: f.reporter.displayName, emailAddress: f.reporter.emailAddress }
-        : { displayName: 'Unknown' },
+      reporter: f.reporter ? { displayName: f.reporter.displayName, emailAddress: f.reporter.emailAddress } : { displayName: 'Unknown' },
       labels: f.labels ?? [],
       components: (f.components ?? []).map((c) => ({ name: c.name })),
       subtasks: (f.subtasks ?? []).map((s) => ({
@@ -488,23 +550,35 @@ export class JiraClient {
 
     const n = node as Record<string, unknown>
 
-    const attrs = n.attrs && typeof n.attrs === 'object' ? n.attrs as Record<string, unknown> : {}
+    const attrs = n.attrs && typeof n.attrs === 'object' ? (n.attrs as Record<string, unknown>) : {}
     if ((n.type === 'inlineCard' || n.type === 'blockCard') && typeof attrs.url === 'string') return attrs.url
     if (n.type === 'text' && typeof n.text === 'string') {
-      const links = Array.isArray(n.marks) ? n.marks.filter((mark): mark is { type: string; attrs: { href: string } } =>
-        !!mark && typeof mark === 'object' && mark.type === 'link' && typeof mark.attrs?.href === 'string') : []
-      return n.text + links.filter(link => link.attrs.href !== n.text).map(link => ` (${link.attrs.href})`).join('')
+      const links = Array.isArray(n.marks)
+        ? n.marks.filter(
+            (mark): mark is { type: string; attrs: { href: string } } =>
+              !!mark && typeof mark === 'object' && mark.type === 'link' && typeof mark.attrs?.href === 'string',
+          )
+        : []
+      return (
+        n.text +
+        links
+          .filter((link) => link.attrs.href !== n.text)
+          .map((link) => ` (${link.attrs.href})`)
+          .join('')
+      )
     }
 
     if (n.type === 'hardBreak') return '\n'
 
     if (Array.isArray(n.content)) {
       if (n.type === 'bulletList' || n.type === 'orderedList') {
-        return n.content.map((child: unknown, index: number) => {
-          const start = typeof attrs.order === 'number' ? attrs.order : 1
-          const prefix = n.type === 'bulletList' ? '- ' : `${start + index}. `
-          return prefix + this.extractAdfText(child).trimEnd() + '\n'
-        }).join('')
+        return n.content
+          .map((child: unknown, index: number) => {
+            const start = typeof attrs.order === 'number' ? attrs.order : 1
+            const prefix = n.type === 'bulletList' ? '- ' : `${start + index}. `
+            return prefix + this.extractAdfText(child).trimEnd() + '\n'
+          })
+          .join('')
       }
       const inner = n.content.map((child: unknown) => this.extractAdfText(child)).join(n.type === 'tableRow' ? ' | ' : '')
       if (n.type === 'heading') {
@@ -512,7 +586,7 @@ export class JiraClient {
         return `${'#'.repeat(level)} ${inner}\n`
       }
       if (n.type === 'taskItem') {
-        const attrs = n.attrs && typeof n.attrs === 'object' ? n.attrs as Record<string, unknown> : {}
+        const attrs = n.attrs && typeof n.attrs === 'object' ? (n.attrs as Record<string, unknown>) : {}
         return `${attrs.state === 'DONE' ? '[x]' : attrs.state === 'TODO' ? '[ ]' : '[?]'} ${inner}\n`
       }
       if (n.type === 'tableRow') return inner.replace(/\n+\s*\|\s*/g, ' | ').trimEnd() + '\n'
