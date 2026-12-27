@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- Fix: `df_rule_list` now shows the effective rules of the current project: project-only rules (`level: project`) and global rules with project overrides applied (`enabled`, `globalEnabled`, `projectOverride`). Before, project rules were enforced but invisible to the AI, so advisory project rules were never followed.
+
 ## 0.4.0
 
 - The 0.3.0 guards are now default rules instead of hardcoded behaviour, so they can be set to warn, disabled globally or per project like the others: `no-close-directives` (block), `require-column-evidence` (block), `pr-target-main` (warn).

@@ -78,36 +78,47 @@ export function registerRuleTools(server: McpServer, storage: Storage): void {
   )
 
   // ── df_rule_list ──
-  server.tool('df_rule_list', 'Listar todas las reglas configuradas con su estado (activada/desactivada).', {}, async () => {
-    try {
-      const rules = await storage.listRules()
+  server.tool(
+    'df_rule_list',
+    'Listar las reglas con su estado. Dentro de un proyecto muestra las efectivas: globales con los overrides del proyecto aplicados (enabled efectivo) y las reglas propias del proyecto (level: project). Las advisory (sin match) debes respetarlas tu.',
+    {},
+    async () => {
+      try {
+        const rules = await storage.listRules()
+        const project = await storage.resolveProject(process.cwd()).catch(() => null)
+        const overrides = project?.ruleOverrides ?? {}
+        const projectRules = project?.projectRules ?? []
 
-      if (rules.length === 0) {
+        if (rules.length === 0 && projectRules.length === 0) {
+          return {
+            content: [{ type: 'text' as const, text: 'No hay reglas configuradas.' }],
+          }
+        }
+
+        const describe = (r: Rule, level: 'global' | 'project') => ({
+          name: r.name,
+          description: r.description,
+          enabled: level === 'global' && r.name in overrides ? overrides[r.name] : r.enabled,
+          ...(level === 'global' && r.name in overrides ? { globalEnabled: r.enabled, projectOverride: overrides[r.name] } : {}),
+          level,
+          scope: r.scope,
+          action: r.action,
+          enforcement: enforcement(r),
+          ...(r.match ? { match: r.match } : {}),
+        })
+        const list = [...rules.map((r) => describe(r, 'global')), ...projectRules.map((r) => describe(r, 'project'))]
+
         return {
-          content: [{ type: 'text' as const, text: 'No hay reglas configuradas.' }],
+          content: [{ type: 'text' as const, text: JSON.stringify(list, null, 2) }],
+        }
+      } catch (err) {
+        return {
+          isError: true,
+          content: [{ type: 'text' as const, text: `Error: ${err instanceof Error ? err.message : String(err)}` }],
         }
       }
-
-      const list = rules.map((r) => ({
-        name: r.name,
-        description: r.description,
-        enabled: r.enabled,
-        scope: r.scope,
-        action: r.action,
-        enforcement: enforcement(r),
-        ...(r.match ? { match: r.match } : {}),
-      }))
-
-      return {
-        content: [{ type: 'text' as const, text: JSON.stringify(list, null, 2) }],
-      }
-    } catch (err) {
-      return {
-        isError: true,
-        content: [{ type: 'text' as const, text: `Error: ${err instanceof Error ? err.message : String(err)}` }],
-      }
-    }
-  })
+    },
+  )
 
   // ── df_rule_get ──
   server.tool(

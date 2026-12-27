@@ -99,6 +99,29 @@ describe('new behaviours are built-in rules', () => {
   })
 })
 
+describe('df_rule_list shows effective rules of the project', () => {
+  it('includes project rules and applies project overrides', async () => {
+    await setup()
+    await callTool(ctx.client, 'df_rule_project_add', {
+      name: 'solo-guia',
+      description: 'Comentar en castellano',
+      scope: 'jira',
+      action: 'warn',
+    })
+    await callTool(ctx.client, 'df_rule_project_override', { ruleName: 'no-merge-to-base', enabled: false })
+    const list = JSON.parse((await callTool(ctx.client, 'df_rule_list')).text) as Array<Record<string, unknown>>
+    expect(list.find((r) => r.name === 'solo-guia')).toMatchObject({ level: 'project', enforcement: 'advisory', enabled: true })
+    expect(list.find((r) => r.name === 'no-merge-to-base')).toMatchObject({
+      level: 'global',
+      enabled: false,
+      globalEnabled: true,
+      projectOverride: false,
+    })
+    expect(list.find((r) => r.name === 'no-close-issues')).toMatchObject({ level: 'global', enabled: true })
+    expect(list.find((r) => r.name === 'no-close-issues')).not.toHaveProperty('projectOverride')
+  })
+})
+
 describe('no-close-directives', () => {
   beforeEach(async () => {
     await setup()
