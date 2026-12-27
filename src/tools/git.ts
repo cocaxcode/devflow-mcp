@@ -4,8 +4,16 @@ import { projectCwd, type Storage } from '../lib/storage.js'
 import { gitExec, gitExecRaw, getWorkingDirStatus, getCurrentBranch, getCommitsToPush } from '../lib/git-exec.js'
 import { createGitProviderClient } from '../lib/git/factory.js'
 import { BRANCH_TYPES, DEFAULT_BRANCH_TEMPLATE, buildBranchName, issueKeyFromBranch, projectRemote } from '../lib/branch.js'
-import { assertNoClosingDirective, resolvePrBase } from '../lib/pr-comment.js'
-import { applyRule, blockedResult, evaluateCustomRules, type RuleContext, type RuleOutcome } from '../lib/rules.js'
+import { closingDirectiveCheck, resolvePrBase } from '../lib/pr-comment.js'
+import {
+  applyBuiltinRules,
+  blockedResult,
+  evaluateCustomRules,
+  withWarnings,
+  type BuiltinCheck,
+  type RuleContext,
+  type RuleOutcome,
+} from '../lib/rules.js'
 import type { ProjectConfig } from '../lib/types.js'
 
 /**
@@ -16,21 +24,10 @@ async function checkGitRules(
   storage: Storage,
   config: ProjectConfig,
   ctx: RuleContext,
-  builtins: Array<{ name: string; violated: boolean; message: string }> = [],
+  builtins: BuiltinCheck[] = [],
 ): Promise<RuleOutcome> {
   const outcome = await evaluateCustomRules(storage, config.name, 'git', ctx)
-  if (builtins.some((b) => b.violated)) {
-    const rules = await storage.getActiveRules('git', config.name)
-    for (const b of builtins) {
-      const rule = rules.find((r) => r.name === b.name)
-      if (rule && b.violated) applyRule(outcome, rule, b.message)
-    }
-  }
-  return outcome
-}
-
-function withWarnings<T extends object>(data: T, outcome: RuleOutcome): T & { warnings?: string[] } {
-  return outcome.warnings.length ? { ...data, warnings: outcome.warnings } : data
+  return applyBuiltinRules(storage, config.name, 'git', outcome, builtins)
 }
 
 /** Resuelve el directorio de trabajo del proyecto */
@@ -704,12 +701,19 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
           }
         }
 
-        const outcome = await checkGitRules(storage, config, { tool: 'df_pr', branch: currentBranch })
-        if (outcome.blocked) return blockedResult(outcome.blocked)
-
         const issueKey = issueKeyFromBranch(currentBranch, config.jiraProjectKey)
         const title = issueKey && !params.title.includes(issueKey) ? `${issueKey}: ${params.title}` : params.title
-        assertNoClosingDirective({ title, body: params.body }, params.allowClose)
+
+        // Reglas: no-close-directives, pr-target-main y reglas declarativas
+        const outcome = await checkGitRules(storage, config, { tool: 'df_pr', branch: currentBranch }, [
+          closingDirectiveCheck({ title, body: params.body }, params.allowClose),
+          {
+            name: 'pr-target-main',
+            violated: !['main', 'master'].includes(target),
+            message: `El PR/MR va contra '${target}' y no contra main/master. Hazlo solo si el usuario lo ha pedido.`,
+          },
+        ])
+        if (outcome.blocked) return blockedResult(outcome.blocked)
 
         const gitClient = createGitProviderClient(config)
 

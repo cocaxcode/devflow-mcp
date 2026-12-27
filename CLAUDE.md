@@ -57,7 +57,7 @@ src/
 - **Storage**: JSON files in `~/.devflow-mcp/`, configurable via env
 - **Confirm pattern**: Tools with side effects (df_transition, df_assign, df_comment, df_branch, df_push, df_merge, df_pr, df_commit, df_worklog, df_finish, descriptions, attachments) require `confirm: true`; without it they return a preview
 - **No upstream**: never configure `branch.<name>.remote/merge`. Create with `--no-track`, push with explicit `<remote> refs/heads/X:refs/heads/X`, ignore any existing upstream
-- **Never close**: nothing closes/resolves/merges implicitly; closing text is refused unless allowClose. PR/MR target defaults to main/master
+- **Behaviour as rules, procedures as flows**: guard behaviour (never close, evidence, PR target) lives in built-in rules (DEFAULT_RULES + BUILTIN_RULES, checked with applyBuiltinRules so block/warn/toggle/project override apply); step sequences live in default flows. New defaults bump DEFAULT_RULES_VERSION / DEFAULT_FLOWS_VERSION so existing installs get them once. Avoid hardcoding behaviour that a user might want to tune
 - **Rules**: built-ins are checked by name in the tools and honour block/warn; custom rules are enforced only when they declare `match`
 - **New tools**: add to `VALID_TOOL_NAMES` (flows validate against it) and to README/CLAUDE counts
 - **Git provider factory**: Auto-detects GitHub vs GitLab from remote URL

@@ -5,10 +5,11 @@ import { JiraClient } from '../lib/jira/client.js'
 import { getCurrentBranch } from '../lib/git-exec.js'
 import { createGitProviderClient } from '../lib/git/factory.js'
 import { isValidIssueKey, issueKeyFromBranch } from '../lib/branch.js'
+import { applyBuiltinRules, blockedResult, evaluateCustomRules, withWarnings } from '../lib/rules.js'
 import { hasEvidence, loadBoards, locateStatus, upsertColumnGuide } from '../lib/boards.js'
 import {
   DEFAULT_PR_COMMENT_TEMPLATE,
-  assertNoClosingDirective,
+  closingDirectiveCheck,
   prCommentAdf,
   prCommentPlain,
   prCommentWiki,
@@ -189,18 +190,30 @@ export function registerBoardTools(server: McpServer, storage: Storage): void {
           key,
         })
         const text = prCommentPlain(lines)
-        assertNoClosingDirective({ comment: text }, params.allowClose)
+        const outcome = await applyBuiltinRules(
+          storage,
+          config.name,
+          'jira',
+          await evaluateCustomRules(storage, config.name, 'jira', { tool: 'df_pr_comment', branch: branch || undefined }),
+          [closingDirectiveCheck({ comment: text }, params.allowClose)],
+        )
+        if (outcome.blocked) return blockedResult(outcome.blocked)
 
         if (!params.confirm) {
-          return ok({
-            preview: true,
-            issueKey: key,
-            comment: text,
-            message: 'Usa confirm: true para publicar el comentario. El issue no se movera de columna.',
-          })
+          return ok(
+            withWarnings(
+              {
+                preview: true,
+                issueKey: key,
+                comment: text,
+                message: 'Usa confirm: true para publicar el comentario. El issue no se movera de columna.',
+              },
+              outcome,
+            ),
+          )
         }
         const res = await new JiraClient(config).addRichComment(key, prCommentAdf(lines), prCommentWiki(lines))
-        return ok({ success: true, issueKey: key, commentId: res.id, comment: text, issueStatusChanged: false })
+        return ok(withWarnings({ success: true, issueKey: key, commentId: res.id, comment: text, issueStatusChanged: false }, outcome))
       } catch (err) {
         return fail(err)
       }

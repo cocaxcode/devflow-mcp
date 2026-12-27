@@ -1,7 +1,21 @@
 import type { Storage } from './storage.js'
 import type { Rule, RuleMatch } from './types.js'
 
-export const BUILTIN_RULES = ['no-merge-to-base', 'no-close-issues', 'no-merge-from-dev', 'only-own-issues'] as const
+export const BUILTIN_RULES = [
+  'no-merge-to-base',
+  'no-close-issues',
+  'no-merge-from-dev',
+  'only-own-issues',
+  'no-close-directives',
+  'require-column-evidence',
+  'pr-target-main',
+] as const
+
+export interface BuiltinCheck {
+  name: (typeof BUILTIN_RULES)[number]
+  violated: boolean
+  message: string
+}
 
 export interface RuleContext {
   tool: string
@@ -66,6 +80,30 @@ export async function evaluateCustomRules(
     if (ruleMatches(rule.match, ctx)) applyRule(outcome, rule, rule.description)
   }
   return outcome
+}
+
+/**
+ * Built-in rules are implemented in code but behave like any rule: they only apply when enabled
+ * (globally or by project override) and honour their action (block -> blocked, warn -> warning).
+ */
+export async function applyBuiltinRules(
+  storage: Storage,
+  projectName: string,
+  scope: 'git' | 'jira',
+  outcome: RuleOutcome,
+  checks: BuiltinCheck[],
+): Promise<RuleOutcome> {
+  if (!checks.some((c) => c.violated)) return outcome
+  const rules = await storage.getActiveRules(scope, projectName)
+  for (const c of checks) {
+    const rule = rules.find((r) => r.name === c.name)
+    if (rule && c.violated) applyRule(outcome, rule, c.message)
+  }
+  return outcome
+}
+
+export function withWarnings<T extends object>(data: T, outcome: RuleOutcome): T & { warnings?: string[] } {
+  return outcome.warnings.length ? { ...data, warnings: outcome.warnings } : data
 }
 
 export function blockedResult(message: string) {

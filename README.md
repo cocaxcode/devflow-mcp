@@ -480,11 +480,11 @@ df_board_guide: board="Development", column="Demo",
   requiresEvidence=true
 ```
 
-With `requiresEvidence`, `df_transition` refuses to move the issue **forward** out of that column until an attachment was added after the issue entered it (moving back is always allowed). The transition preview shows the exit criteria of the column being left and the purpose of the one being entered.
+With `requiresEvidence` (and the default rule `require-column-evidence` active), `df_transition` refuses to move the issue **forward** out of that column until an attachment was added after the issue entered it (moving back is always allowed). The transition preview shows the exit criteria of the column being left and the purpose of the one being entered.
 
 PR comment format per project (`df_project_update`): `prCommentTemplate` (default `{kind} {label} -> {url}`; variables `{kind}` PR/MR, `{label}`, `{url}`, `{title}`, `{number}`, `{branch}`, `{base}`, `{key}`) and `prCommentLabel` (e.g. `FRONT PRO` in the front repo, `BACK PRO` in the back one). An empty label collapses: `MR -> https://…`.
 
-**Never closes:** devflow never closes, resolves or merges anything on its own. `df_commit`, `df_pr` and `df_pr_comment` refuse text that would close the issue through Jira integrations or smart commits (`Closes PROJ-1`, `Fixes PROJ-1`, `#done`, `#close`, …) unless you explicitly ask (`allowClose`), and the `no-close-issues` rule blocks transitions to done.
+**Never closes:** devflow never closes, resolves or merges anything on its own. This is enforced through default rules, so it can be tuned like any other rule: `no-close-directives` (closing text in `df_commit`, `df_pr`, `df_pr_comment`; per-call `allowClose` when you explicitly ask), `no-close-issues` (transitions to done), `require-column-evidence` (evidence columns) and `pr-target-main` (PR/MR target).
 
 ### Workflow (4)
 
@@ -603,6 +603,11 @@ Rules are configurable guards that block or warn about actions. Two levels: glob
 | `no-merge-from-dev` | git | block | Prevent merging dev/develop/int branches out |
 | `no-close-issues` | jira | block | Prevent closing issues (Done, Closed, Resolved...) |
 | `only-own-issues` | jira | block | Prevent modifying issues assigned to others |
+| `no-close-directives` | all | block | Refuse closing text in commits, PR/MR and comments (`Closes PROJ-1`, `#done`...) unless `allowClose` |
+| `require-column-evidence` | jira | block | Moving forward out of a column with `requiresEvidence` needs a new attachment |
+| `pr-target-main` | git | warn | Warn when a PR/MR does not target main/master |
+
+Every default rule can be switched to `warn` (`df_rule_update`), disabled globally (`df_rule_toggle`) or per project (`df_rule_project_override`). Installations from older versions receive new default rules once; a default rule you delete is not recreated.
 
 ### Project overrides
 
@@ -610,7 +615,7 @@ Each project can override global rules or define its own:
 
 ```
 # Disable a global rule for one project
-df_rule_project_override: name="no-close-issues", enabled=false
+df_rule_project_override: ruleName="no-close-issues", enabled=false
 
 # Add a project-only rule
 df_rule_project_add: name="no-push-friday", scope="git", action="warn"

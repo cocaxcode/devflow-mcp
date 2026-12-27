@@ -10,6 +10,8 @@ import {
   DEFAULT_FLOWS,
   DEFAULT_FLOWS_VERSION,
   DEFAULT_RULES,
+  DEFAULT_RULES_VERSION,
+  RULES_V1,
   LEGACY_PR_READY_STEPS,
   PR_READY_FLOW,
   isLegacyStartTask,
@@ -285,14 +287,19 @@ export class Storage {
     if (this.rulesSeeded) return
     await this.ensureDir('rules')
     const config = await this.getConfig()
-    if (!config.defaultRulesSeeded) {
-      const files = (await readdir(this.rulesDir).catch(() => [] as string[])).filter((f) => f.endsWith('.json'))
-      if (files.length === 0) {
-        for (const rule of DEFAULT_RULES) {
+    const files = (await readdir(this.rulesDir).catch(() => [] as string[])).filter((f) => f.endsWith('.json'))
+    // 0 = never seeded; 1 = legacy (defaultRulesSeeded or rules already present)
+    const seeded =
+      typeof config.defaultRulesVersion === 'number' ? config.defaultRulesVersion : config.defaultRulesSeeded || files.length > 0 ? 1 : 0
+    if (seeded < DEFAULT_RULES_VERSION) {
+      const toSeed = seeded === 0 ? DEFAULT_RULES : DEFAULT_RULES.filter((r) => !RULES_V1.includes(r.name))
+      for (const rule of toSeed) {
+        if (!files.includes(`${sanitizeName(rule.name)}.json`)) {
           await this.writeJson(join(this.rulesDir, `${sanitizeName(rule.name)}.json`), rule)
         }
       }
       await this.setConfig('defaultRulesSeeded', true)
+      await this.setConfig('defaultRulesVersion', DEFAULT_RULES_VERSION)
     }
     this.rulesSeeded = true
   }

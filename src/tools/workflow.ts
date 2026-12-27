@@ -5,9 +5,9 @@ import { gitExec, gitExecRaw, getCurrentBranch, getCommitsToPush } from '../lib/
 import { createGitProviderClient } from '../lib/git/factory.js'
 import { JiraClient } from '../lib/jira/client.js'
 import { isValidIssueKey, issueKeyFromBranch, projectRemote } from '../lib/branch.js'
-import { blockedResult, evaluateCustomRules } from '../lib/rules.js'
+import { applyBuiltinRules, blockedResult, evaluateCustomRules } from '../lib/rules.js'
 import { checkOwnIssueRule } from './jira.js'
-import { assertNoClosingDirective } from '../lib/pr-comment.js'
+import { closingDirectiveCheck } from '../lib/pr-comment.js'
 import { loadBoards, locateStatus } from '../lib/boards.js'
 
 function ok(data: unknown) {
@@ -159,9 +159,14 @@ export function registerWorkflowTools(server: McpServer, storage: Storage): void
         const firstLine = params.message.split('\n')[0].trim()
         if (!firstLine) throw new Error('El mensaje no puede empezar por una linea vacia')
         const message = key && !params.message.includes(key) ? `${key}: ${params.message.trim()}` : params.message.trim()
-        assertNoClosingDirective({ message }, params.allowClose)
 
-        const outcome = await evaluateCustomRules(storage, config.name, 'git', { tool: 'df_commit', branch })
+        const outcome = await applyBuiltinRules(
+          storage,
+          config.name,
+          'git',
+          await evaluateCustomRules(storage, config.name, 'git', { tool: 'df_commit', branch }),
+          [closingDirectiveCheck({ message }, params.allowClose)],
+        )
         if (outcome.blocked) return blockedResult(outcome.blocked)
 
         const staged = (await gitExec(['diff', '--cached', '--name-only'], cwd)).split('\n').filter(Boolean)

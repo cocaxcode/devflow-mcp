@@ -76,17 +76,21 @@ export function findClosingDirective(text: string | undefined): string | null {
   return m ? m[0].trim() : null
 }
 
-export function assertNoClosingDirective(fields: Record<string, string | undefined>, allowClose?: boolean): void {
-  if (allowClose) return
+/** Check for the built-in rule no-close-directives. allowClose = the user asked explicitly for this call. */
+export function closingDirectiveCheck(fields: Record<string, string | undefined>, allowClose?: boolean) {
   for (const [field, value] of Object.entries(fields)) {
-    const hit = findClosingDirective(value)
+    const hit = allowClose ? null : findClosingDirective(value)
     if (hit) {
-      throw new Error(
-        `'${field}' contiene '${hit}', que puede cerrar/resolver el issue automaticamente (integracion Jira o smart commit). ` +
-          'devflow nunca cierra issues salvo peticion expresa: quitalo o pasa allowClose: true si el usuario lo ha pedido.',
-      )
+      return {
+        name: 'no-close-directives' as const,
+        violated: true,
+        message:
+          `'${field}' contiene '${hit}', que puede cerrar/resolver el issue automaticamente (integracion Jira o smart commit). ` +
+          'Quitalo, o pasa allowClose: true solo si el usuario lo ha pedido expresamente.',
+      }
     }
   }
+  return { name: 'no-close-directives' as const, violated: false, message: '' }
 }
 
 // ── PR/MR target ──

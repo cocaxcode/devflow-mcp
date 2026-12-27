@@ -196,6 +196,36 @@ export const DEFAULT_RULES: Rule[] = [
     updatedAt: new Date().toISOString(),
   },
   {
+    name: 'no-close-directives',
+    description:
+      'No escribir en commits, PR/MR ni comentarios texto que cierre o resuelva issues automaticamente (Closes/Fixes/Resolves PROJ-1, #done, #close...). Solo si el usuario lo pide expresamente (allowClose).',
+    enabled: true,
+    scope: 'all',
+    action: 'block',
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    name: 'require-column-evidence',
+    description:
+      'No mover un issue hacia delante fuera de una columna marcada con requiresEvidence (df_board_guide) sin un adjunto nuevo (captura/evidencia) desde que entro en ella.',
+    enabled: true,
+    scope: 'jira',
+    action: 'block',
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    name: 'pr-target-main',
+    description:
+      'Los PR/MR van de la rama desarrollada contra main/master. Avisa si el destino es otra rama (solo deberia pasar si el usuario lo pide).',
+    enabled: true,
+    scope: 'git',
+    action: 'warn',
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  },
+  {
     name: 'only-own-issues',
     description:
       'No permitir transicionar, asignar ni editar issues que no esten asignados al usuario actual. Solo se permite consultar y comentar.',
@@ -341,6 +371,11 @@ export const DEFAULT_FLOWS: FlowDefinition[] = [DEFAULT_FLOW, PR_READY_FLOW, FIN
 
 /** Bump when DEFAULT_FLOWS gains new entries so existing installs receive them once. */
 export const DEFAULT_FLOWS_VERSION = 4
+
+/** Bump when DEFAULT_RULES gains rules; existing installs get the new ones once (deleted ones stay deleted). */
+export const DEFAULT_RULES_VERSION = 2
+/** Rules shipped in version 1 (0.1.x - 0.3.0). */
+export const RULES_V1 = ['no-merge-to-base', 'no-close-issues', 'no-merge-from-dev', 'only-own-issues']
 
 // ── Valid Tool Names (for flow validation) ──
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- The 0.3.0 guards are now default rules instead of hardcoded behaviour, so they can be set to warn, disabled globally or per project like the others: `no-close-directives` (block), `require-column-evidence` (block), `pr-target-main` (warn).
+- Existing installs receive new default rules once (versioned seeding, like default flows); deleted default rules are not recreated.
+- `df_pr_comment` also evaluates custom declarative rules (`match.tools: [df_pr_comment]`).
+
 ## 0.3.0
 
 - Boards: `df_boards` reads every Jira board of the project (and configured boards of other projects, e.g. an Inbox) with columns and statuses, and locates an issue (column, exit criteria, next column).

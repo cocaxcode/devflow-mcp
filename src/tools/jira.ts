@@ -5,7 +5,7 @@ import type { Storage } from '../lib/storage.js'
 import { JiraClient } from '../lib/jira/client.js'
 import { descriptionRevision, editDescription } from '../lib/jira/description.js'
 import { markdownDescription } from '../lib/jira/markdown-description.js'
-import { applyRule, blockedResult, evaluateCustomRules } from '../lib/rules.js'
+import { applyBuiltinRules, applyRule, blockedResult, evaluateCustomRules } from '../lib/rules.js'
 import { findColumnOfStatus, hasEvidence, loadBoards } from '../lib/boards.js'
 
 /** Escapa caracteres especiales en valores JQL para prevenir inyección */
@@ -421,13 +421,18 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
             return board.columns.indexOf(dest.column) > board.columns.indexOf(column)
           })
           const needsEvidence = leaving.find(({ column }) => column.requiresEvidence)
-          if (needsEvidence && !hasEvidence(state)) {
-            return blockedResult(
-              `Bloqueado: la columna '${needsEvidence.column.name}' (${needsEvidence.board.name}) exige evidencia antes de pasar a la siguiente. ` +
-                (needsEvidence.column.exitCriteria ? `Requisito: ${needsEvidence.column.exitCriteria}. ` : '') +
-                'Sube la(s) captura(s) con df_upload_attachments y referencialas con df_comment_attachments (comentario breve, ej: "Captura"); despues repite la transicion.',
-            )
-          }
+          await applyBuiltinRules(storage, config.name, 'jira', outcome, [
+            {
+              name: 'require-column-evidence',
+              violated: !!needsEvidence && !hasEvidence(state),
+              message: needsEvidence
+                ? `La columna '${needsEvidence.column.name}' (${needsEvidence.board.name}) exige evidencia antes de pasar a la siguiente. ` +
+                  (needsEvidence.column.exitCriteria ? `Requisito: ${needsEvidence.column.exitCriteria}. ` : '') +
+                  'Sube la(s) captura(s) con df_upload_attachments y referencialas con df_comment_attachments (comentario breve, ej: "Captura"); despues repite la transicion.'
+                : '',
+            },
+          ])
+          if (outcome.blocked) return blockedResult(outcome.blocked)
           boardInfo = {
             ...(leaving.length
               ? {
