@@ -1,0 +1,36 @@
+name: Publish to MCP Registry
+
+# Runs on every version tag. The npm package is published separately (npm publish);
+# this job waits until that version is on npm and then updates the official MCP Registry.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # GitHub OIDC login to the registry, no secrets needed
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check server.json matches package.json
+        run: |
+          PKG=$(node -p "require('./package.json').version")
+          SRV=$(node -p "require('./server.json').version")
+          test "$PKG" = "$SRV" || { echo "server.json $SRV != package.json $PKG"; exit 1; }
+          echo "VERSION=$PKG" >> "$GITHUB_ENV"
+      - name: Wait for the version on npm
+        run: |
+          for i in $(seq 1 40); do
+            v=$(npm view "@cocaxcode/devflow-mcp@${VERSION}" version 2>/dev/null || true)
+            [ "$v" = "$VERSION" ] && exit 0
+            echo "waiting for npm ${VERSION}..."; sleep 30
+          done
+          echo "npm ${VERSION} not found"; exit 1
+      - name: Install mcp-publisher
+        run: curl -sL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz" | tar xz mcp-publisher
+      - run: ./mcp-publisher login github-oidc
+      - run: ./mcp-publisher publish
