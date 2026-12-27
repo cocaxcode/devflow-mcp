@@ -1,29 +1,93 @@
 import { execFile } from 'node:child_process'
 import type { WorkingDirStatus } from './types.js'
 
-export async function gitExec(args: string[], cwd?: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile('git', args, { cwd, encoding: 'utf-8', maxBuffer: 10 * 1024 * 1024 }, (error, stdout, stderr) => {
-      if (error) {
-        const message = stderr?.trim() || stdout?.trim() || error.message
-        reject(new Error(message))
-        return
-      }
-      resolve(stdout.trim())
-    })
+const NETWORK_COMMANDS = new Set(['fetch', 'push', 'pull', 'ls-remote', 'clone'])
+const NETWORK_TIMEOUT_MS = 90_000
+const LOCAL_TIMEOUT_MS = 30_000
+/** Commits run the repository hooks (lint, tests...), which may legitimately take a while. */
+const COMMIT_TIMEOUT_MS = 300_000
+
+/** First git subcommand, skipping global options such as `-c key=value`. */
+function subcommand(args: string[]): string {
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '-c' || args[i] === '-C') {
+      i++
+      continue
+    }
+    if (!args[i].startsWith('-')) return args[i]
+  }
+  return ''
+}
+
+export function gitTimeoutMs(args: string[], env: NodeJS.ProcessEnv = process.env): number {
+  const cmd = subcommand(args)
+  const override = Number(env.DEVFLOW_GIT_TIMEOUT_MS)
+  const base = Number.isFinite(override) && override > 0 ? override : null
+  if (cmd === 'commit') return Math.max(base ?? 0, COMMIT_TIMEOUT_MS)
+  if (NETWORK_COMMANDS.has(cmd)) return base ?? NETWORK_TIMEOUT_MS
+  return base ?? LOCAL_TIMEOUT_MS
+}
+
+/**
+ * Git must never wait for input: the MCP server has no user at the other end of git's prompts.
+ * Credential prompts fail fast instead of hanging; the timeout covers the rest (unreachable hosts, SSH passphrases).
+ */
+export function gitEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return {
+    ...env,
+    GIT_TERMINAL_PROMPT: '0',
+    GCM_INTERACTIVE: 'never',
+    GIT_ASKPASS: env.GIT_ASKPASS ?? '',
+    SSH_ASKPASS_REQUIRE: 'never',
+  }
+}
+
+function timeoutMessage(args: string[], ms: number): string {
+  const cmd = subcommand(args)
+  const hint = NETWORK_COMMANDS.has(cmd)
+    ? ' Revisa red/VPN y que git no necesite credenciales interactivas (configura un credential helper o ssh-agent).'
+    : ''
+  return `git ${cmd} no respondio en ${Math.round(ms / 1000)} s y se cancelo.${hint} Ajustable con DEVFLOW_GIT_TIMEOUT_MS.`
+}
+
+interface RawResult {
+  code: number
+  stdout: string
+  stderr: string
+  timedOut: boolean
+}
+
+function run(args: string[], cwd?: string): Promise<RawResult> {
+  const timeout = gitTimeoutMs(args)
+  return new Promise((resolve) => {
+    const child = execFile(
+      'git',
+      args,
+      { cwd, encoding: 'utf-8', maxBuffer: 10 * 1024 * 1024, timeout, killSignal: 'SIGKILL', env: gitEnv(), windowsHide: true },
+      (error, stdout, stderr) => {
+        const timedOut = !!error && (error as NodeJS.ErrnoException & { killed?: boolean }).killed === true
+        resolve({
+          code: error ? (child.exitCode ?? 1) : 0,
+          stdout: (stdout ?? '').trim(),
+          stderr: timedOut ? timeoutMessage(args, timeout) : (stderr ?? '').trim(),
+          timedOut,
+        })
+      },
+    )
+    // Nothing is ever written to git's stdin.
+    child.stdin?.end()
   })
 }
 
+export async function gitExec(args: string[], cwd?: string): Promise<string> {
+  const r = await run(args, cwd)
+  if (r.code !== 0 || r.timedOut) throw new Error(r.stderr || r.stdout || `git ${subcommand(args)} fallo`)
+  return r.stdout
+}
+
 export async function gitExecRaw(args: string[], cwd?: string): Promise<{ code: number; stdout: string; stderr: string }> {
-  return new Promise((resolve) => {
-    const child = execFile('git', args, { cwd, encoding: 'utf-8', maxBuffer: 10 * 1024 * 1024 }, (error, stdout, stderr) => {
-      resolve({
-        code: error ? (child.exitCode ?? 1) : 0,
-        stdout: (stdout ?? '').trim(),
-        stderr: (stderr ?? '').trim(),
-      })
-    })
-  })
+  const r = await run(args, cwd)
+  return { code: r.timedOut ? 124 : r.code, stdout: r.stdout, stderr: r.stderr }
 }
 
 export async function getWorkingDirStatus(cwd?: string): Promise<WorkingDirStatus> {
