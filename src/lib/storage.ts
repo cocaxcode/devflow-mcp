@@ -357,8 +357,12 @@ export class Storage {
     const dir = subdir ? join(this.baseDir, subdir) : this.baseDir
     await mkdir(dir, { recursive: true, mode: 0o700 })
     if (!this.dirSecured) {
-      await chmod(this.baseDir, 0o700).catch(() => {})
       this.dirSecured = true
+      await chmod(this.baseDir, 0o700).catch(() => {})
+      // Files copied from another machine or written by old versions may be world-readable: tighten them once.
+      const projectsDir = join(this.baseDir, 'projects')
+      const files = await readdir(projectsDir).catch(() => [] as string[])
+      await Promise.all(files.filter((f) => f.endsWith('.json')).map((f) => chmod(join(projectsDir, f), 0o600).catch(() => {})))
     }
   }
 

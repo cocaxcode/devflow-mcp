@@ -70,6 +70,15 @@ describe('storage hardening', () => {
     expect(statSync(join(base, 'config.json')).mode & 0o777).toBe(0o600)
   })
 
+  it.runIf(posix)('tightens existing project files copied with open permissions', async () => {
+    const { mkdirSync, writeFileSync, chmodSync } = await import('node:fs')
+    mkdirSync(join(dir, 'projects'), { recursive: true })
+    writeFileSync(join(dir, 'projects', 'old.json'), JSON.stringify(project(dir)))
+    chmodSync(join(dir, 'projects', 'old.json'), 0o644)
+    await new Storage(dir).listFlows()
+    expect(statSync(join(dir, 'projects', 'old.json')).mode & 0o777).toBe(0o600)
+  })
+
   it('flows are written atomically (no temp leftovers, valid content)', async () => {
     const storage = new Storage(dir)
     await Promise.all(

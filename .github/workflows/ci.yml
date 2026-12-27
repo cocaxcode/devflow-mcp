@@ -21,7 +21,7 @@ jobs:
         node: [20, 22, 24]
         # macOS runners are scarce on GitHub (jobs get cancelled waiting for one): a single Node version is enough
         include:
-          - os: macos-latest
+          - os: macos-14
             node: 22
     steps:
       - uses: actions/checkout@v5
