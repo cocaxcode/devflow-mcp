@@ -279,7 +279,7 @@ it('stores PDF bytes locally without claiming extraction or OCR', async () => {
     const value = JSON.parse(r.text)
     expect(value.extraction).toBe('not-supported')
     expect(value.text).toBeUndefined()
-    expect(value.path).toMatch(/devflow-attachment-[^/]+\/attachment.pdf$/)
+    expect(value.path).toMatch(/devflow-attachment-[^/\\]+[/\\]attachment\.pdf$/)
     expect(await readFile(value.path, 'utf8')).toBe('pdf')
     await rm(dirname(value.path), { recursive: true })
   } finally {

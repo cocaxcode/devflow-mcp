@@ -6,6 +6,44 @@ import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { gitEnv, gitExec, gitExecRaw, gitTimeoutMs } from '../lib/git-exec.js'
 
+function leftoverHelpers(port: number): string[] {
+  if (process.platform === 'win32') {
+    const out = execFileSync(
+      'powershell',
+      [
+        '-NoProfile',
+        '-Command',
+        "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*127.0.0.1:" +
+          port +
+          "*' } | ForEach-Object { $_.CommandLine }",
+      ],
+      { encoding: 'utf8' },
+    )
+    return out.split(/\r?\n/).filter((l) => l.includes(`:${port}/`) && !/powershell/i.test(l))
+  }
+  const out = execFileSync('ps', ['-axo', 'command'], { encoding: 'utf8' })
+  return out.split('\n').filter((l) => l.includes(`127.0.0.1:${port}/`))
+}
+
+describe('git output', () => {
+  it('large outputs are read completely', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'df-big-'))
+    try {
+      execFileSync('git', ['init', '-q', dir])
+      execFileSync('git', ['-C', dir, '-c', 'user.email=a@b', '-c', 'user.name=A', 'commit', '-q', '--allow-empty', '-F', '-'], {
+        input: 'x'.repeat(2_000_000),
+      })
+      const msg = await gitExec(['log', '-1', '--format=%B'], dir)
+      expect(msg.length).toBe(2_000_000)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+  it('a missing cwd or failing command reports git error text', async () => {
+    await expect(gitExec(['rev-parse', '--verify', 'nope'], tmpdir())).rejects.toThrow()
+  })
+})
+
 describe('git never hangs', () => {
   let dir: string
   let server: Server | undefined
@@ -65,5 +103,8 @@ describe('git never hangs', () => {
     expect(Date.now() - t).toBeLessThan(8_000)
     const raw = await gitExecRaw(['fetch', `http://127.0.0.1:${port}/repo.git`], dir)
     expect(raw.code).toBe(124)
+    // git's helpers (git-remote-http) must die with it: no process may keep the repo dir busy
+    await new Promise((r) => setTimeout(r, 300))
+    expect(leftoverHelpers(port)).toEqual([])
   }, 20_000)
 })

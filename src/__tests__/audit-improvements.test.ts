@@ -806,7 +806,7 @@ describe('project setup options', () => {
       gitProviderUrl: 'https://github.acme.com',
       gitRemote: 'gh',
       branchTemplate: '{type}/{key}_{desc}',
-      paths: [realpathSync(repo)],
+      paths: [canonicalPath(repo)],
       repoOwner: 'team',
       repoName: 'app',
       baseBranch: 'main',

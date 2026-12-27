@@ -657,7 +657,7 @@ All declared `match` fields must hold. `branch` is evaluated by `df_branch`, `df
 
 ## Storage
 
-Everything lives in `~/.devflow-mcp/` — your home directory, never inside any git repository. Jira tokens, GitHub PATs, GitLab tokens — all stored locally with `600` permissions (owner-only read/write). Nothing gets committed, nothing gets pushed, nothing leaves your machine.
+Everything lives in `~/.devflow-mcp/` (override with `DEVFLOW_MCP_DIR`) — your home directory, never inside any git repository. The directory is owner-only (`700`) and every file is created `600` from the start, written atomically. Tokens can be stored as `env:VARIABLE` references instead of plain values (recommended: put the secrets in your MCP client's `env` block). Nothing gets committed, nothing gets pushed, nothing leaves your machine.
 
 ```
 ~/.devflow-mcp/
@@ -672,7 +672,10 @@ Everything lives in `~/.devflow-mcp/` — your home directory, never inside any 
 │   ├── no-merge-to-base.json
 │   ├── no-merge-from-dev.json
 │   ├── no-close-issues.json
-│   └── only-own-issues.json
+│   ├── only-own-issues.json
+│   ├── no-close-directives.json
+│   ├── require-column-evidence.json
+│   └── pr-target-main.json
 └── config.json            # Seeding markers (default flows/rules)
 ```
 
@@ -711,6 +714,12 @@ See [setup, examples, source documentation, and concurrency limits](docs/smart-c
 | GitLab self-hosted | REST API v4 (custom URL) |
 
 Auto-detection by parsing the repository's remote URL.
+
+### Git and network behaviour
+
+devflow runs your local `git` and never waits for input: credential prompts are disabled and every call has a timeout (local 30 s, network 90 s, commit 5 min so hooks can run; override with `DEVFLOW_GIT_TIMEOUT_MS`). Make sure `git fetch` works non-interactively in that repo (credential helper, `gh auth setup-git` or ssh-agent); otherwise devflow reports the problem instead of hanging. Jira calls time out at 30 s (attachment uploads 180 s).
+
+Tested in CI on Linux, macOS and Windows with Node 20, 22 and 24.
 
 ---
 

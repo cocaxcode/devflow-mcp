@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import type { WorkingDirStatus } from './types.js'
 
 const NETWORK_COMMANDS = new Set(['fetch', 'push', 'pull', 'ls-remote', 'clone'])
@@ -57,25 +57,75 @@ interface RawResult {
   timedOut: boolean
 }
 
+/**
+ * Kill git and everything it spawned (git-remote-https, ssh, credential helpers). Killing only the git
+ * process would leave those children running and holding the repository directory.
+ */
+function killTree(pid: number | undefined): void {
+  if (!pid) return
+  if (process.platform === 'win32') {
+    execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true }, () => {})
+    return
+  }
+  try {
+    process.kill(-pid, 'SIGKILL') // whole process group (git runs detached as group leader)
+  } catch {
+    try {
+      process.kill(pid, 'SIGKILL')
+    } catch {
+      /* already gone */
+    }
+  }
+}
+
+const MAX_OUTPUT = 10 * 1024 * 1024
+
 function run(args: string[], cwd?: string): Promise<RawResult> {
   const timeout = gitTimeoutMs(args)
   return new Promise((resolve) => {
-    const child = execFile(
-      'git',
-      args,
-      { cwd, encoding: 'utf-8', maxBuffer: 10 * 1024 * 1024, timeout, killSignal: 'SIGKILL', env: gitEnv(), windowsHide: true },
-      (error, stdout, stderr) => {
-        const timedOut = !!error && (error as NodeJS.ErrnoException & { killed?: boolean }).killed === true
-        resolve({
-          code: error ? (child.exitCode ?? 1) : 0,
-          stdout: (stdout ?? '').trim(),
-          stderr: timedOut ? timeoutMessage(args, timeout) : (stderr ?? '').trim(),
-          timedOut,
-        })
-      },
-    )
-    // Nothing is ever written to git's stdin.
-    child.stdin?.end()
+    let timedOut = false
+    let settled = false
+    const out: Buffer[] = []
+    const err: Buffer[] = []
+    let size = 0
+    const child = spawn('git', args, {
+      cwd,
+      env: gitEnv(),
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      // own process group on POSIX so a timeout can kill git's children too
+      detached: process.platform !== 'win32',
+    })
+    const finish = (code: number, spawnError?: Error) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      const stderr = Buffer.concat(err).toString('utf-8').trim()
+      resolve({
+        code,
+        stdout: Buffer.concat(out).toString('utf-8').trim(),
+        stderr: timedOut ? timeoutMessage(args, timeout) : spawnError ? spawnError.message : stderr,
+        timedOut,
+      })
+    }
+    const collect = (target: Buffer[]) => (chunk: Buffer) => {
+      size += chunk.length
+      if (size > MAX_OUTPUT) {
+        killTree(child.pid)
+        return finish(1, new Error('git devolvio demasiada salida (>10 MiB)'))
+      }
+      target.push(chunk)
+    }
+    child.stdout?.on('data', collect(out))
+    child.stderr?.on('data', collect(err))
+    child.on('error', (e) => finish(1, e))
+    // 'close' waits until all output has been read; a timeout resolves on its own without waiting for it
+    child.on('close', (code) => finish(code ?? 1))
+    const timer = setTimeout(() => {
+      timedOut = true
+      killTree(child.pid)
+      finish(124)
+    }, timeout)
   })
 }
 

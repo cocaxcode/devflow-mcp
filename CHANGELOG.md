@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.5.0
+
+Hardening release after a full audit (functionality, security, scalability, practices).
+
+**Reliability**
+- Git never hangs the MCP server: every git call has a timeout (local 30 s, network 90 s, commit 5 min for hooks; override with `DEVFLOW_GIT_TIMEOUT_MS`) and interactive credential prompts are disabled (`GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`), so a missing credential fails fast with a clear message instead of waiting forever.
+- Jira API calls time out at 30 s (uploads 180 s) and the error says the real value.
+- Column evidence: the moment an issue entered its column is now found even on issues with more than 100 history entries (Cloud changelog paging).
+
+**Safety**
+- `df_project_setup` no longer silently overwrites an existing project. `overwrite: true` reconfigures it while keeping rules, overrides, boards, paths and PR comment settings.
+- `df_project_delete` previews first and needs `confirm: true`.
+- Data dir `~/.devflow-mcp` is owner-only (0700) and every file is created 0600 from the start (no window where credentials are world-readable). Flows are written atomically.
+
+**Scale / UX**
+- `df_issues` accepts `limit` (max 100) and says when there are more issues than shown.
+- Boards are loaded in parallel.
+- GitLab errors include GitLab's own message (403 explains the needed scope/role, 422 shows the invalid field).
+
+**Engineering**
+- CI on GitHub Actions: Linux, macOS and Windows x Node 20/22/24, with typecheck, ESLint, Prettier, tests, build and a stdio smoke test of the built server.
+- ESLint (typescript-eslint) with `no-console` to protect the stdio protocol; `npm run check`; `prepublishOnly` runs the full check.
+- Package no longer ships the sourcemap (66 kB instead of ~160 kB).
+- New tests for GitLab, project setup/update/delete, timeouts, permissions and changelog paging (343 tests).
+
 ## 0.4.1
 
 - Fix: `df_rule_list` now shows the effective rules of the current project: project-only rules (`level: project`) and global rules with project overrides applied (`enabled`, `globalEnabled`, `projectOverride`). Before, project rules were enforced but invisible to the AI, so advisory project rules were never followed.
