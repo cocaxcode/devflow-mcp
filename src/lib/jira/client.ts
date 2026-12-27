@@ -357,6 +357,79 @@ export class JiraClient {
     return { id: response.id, body }
   }
 
+  /** Posts a comment given as ADF (Cloud v3) or wiki markup (Server v2). */
+  async addRichComment(issueKey: string, adf: unknown, wiki: string): Promise<{ id: string }> {
+    const response = await this.request<{ id: string }>('POST', `/rest/api/${this.apiVersion}/issue/${issueKey}/comment`, {
+      body: this.apiVersion === '3' ? adf : wiki,
+    })
+    return { id: response.id }
+  }
+
+  // ── Agile boards ──
+
+  async listBoards(projectKey: string): Promise<Array<{ id: number; name: string; type: string; projectKey?: string }>> {
+    const res = await this.request<{ values?: Array<{ id: number; name: string; type: string; location?: { projectKey?: string } }> }>(
+      'GET',
+      `/rest/agile/1.0/board?projectKeyOrId=${encodeURIComponent(projectKey)}&maxResults=50`,
+    )
+    return (res.values ?? []).map((b) => ({ id: b.id, name: b.name, type: b.type, projectKey: b.location?.projectKey }))
+  }
+
+  async getBoard(boardId: number): Promise<{ id: number; name: string; type: string; projectKey?: string }> {
+    const b = await this.request<{ id: number; name: string; type: string; location?: { projectKey?: string } }>(
+      'GET',
+      `/rest/agile/1.0/board/${boardId}`,
+    )
+    return { id: b.id, name: b.name, type: b.type, projectKey: b.location?.projectKey }
+  }
+
+  async getBoardColumns(boardId: number): Promise<Array<{ name: string; statusIds: string[] }>> {
+    const res = await this.request<{ columnConfig?: { columns?: Array<{ name: string; statuses?: Array<{ id: string }> }> } }>(
+      'GET',
+      `/rest/agile/1.0/board/${boardId}/configuration`,
+    )
+    return (res.columnConfig?.columns ?? []).map((c) => ({ name: c.name, statusIds: (c.statuses ?? []).map((st) => String(st.id)) }))
+  }
+
+  async getStatusNames(): Promise<Map<string, string>> {
+    const res = await this.request<Array<{ id: string; name: string }>>('GET', `/rest/api/${this.apiVersion}/status`)
+    return new Map((res ?? []).map((st) => [String(st.id), st.name]))
+  }
+
+  /** Current status, when the issue last entered it (from changelog) and attachments with creation date. */
+  async getStatusAndAttachments(issueKey: string): Promise<{
+    statusId: string
+    statusName: string
+    enteredStatusAt: string | null
+    attachments: Array<{ id: string; filename: string; mimeType: string; created: string }>
+  }> {
+    const raw = await this.request<{
+      fields?: {
+        status?: { id: string; name: string }
+        attachment?: Array<{ id: string; filename: string; mimeType: string; created: string }>
+      }
+      changelog?: { histories?: Array<{ created: string; items?: Array<{ field: string; to?: string | null }> }> }
+    }>('GET', `/rest/api/${this.apiVersion}/issue/${issueKey}?fields=status,attachment&expand=changelog`)
+    const statusId = String(raw.fields?.status?.id ?? '')
+    let entered: string | null = null
+    for (const h of raw.changelog?.histories ?? []) {
+      if ((h.items ?? []).some((i) => i.field === 'status' && String(i.to ?? '') === statusId)) {
+        if (!entered || Date.parse(h.created) > Date.parse(entered)) entered = h.created
+      }
+    }
+    return {
+      statusId,
+      statusName: raw.fields?.status?.name ?? 'Unknown',
+      enteredStatusAt: entered,
+      attachments: (raw.fields?.attachment ?? []).map((a) => ({
+        id: String(a.id),
+        filename: a.filename,
+        mimeType: a.mimeType,
+        created: a.created,
+      })),
+    }
+  }
+
   async assignIssue(issueKey: string, accountId: string): Promise<void> {
     // Cloud usa accountId, Server usa name
     const body = this.apiVersion === '3' ? { accountId } : { name: accountId }

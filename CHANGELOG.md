@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+- Boards: `df_boards` reads every Jira board of the project (and configured boards of other projects, e.g. an Inbox) with columns and statuses, and locates an issue (column, exit criteria, next column).
+- `df_board_guide` stores per-column `purpose`, `exitCriteria` and `requiresEvidence`; `df_transition` shows them and blocks moving forward out of an evidence column until a new attachment exists. `df_status` shows the column.
+- `df_pr_comment`: comments the PR/MR link with a per-project format (`prCommentTemplate`, `prCommentLabel`), e.g. `MR FRONT PRO -> url`, as a clickable link. Never transitions the issue.
+- PR/MR target defaults to `main`/`master` on the remote (or `prBaseBranch`), not `baseBranch`.
+- Never close implicitly: `df_commit`, `df_pr` and `df_pr_comment` refuse `Closes/Fixes/Resolves PROJ-1` and closing smart commits (`#done`, `#close`, ...) unless `allowClose`.
+- `pr-ready` flow: comments with `df_pr_comment` and no longer moves the issue by itself (asks, using `df_boards`). Untouched 0.2.x copies are migrated.
+
 ## 0.2.1
 
 - `start-task` no longer assigns the issue automatically: it says who the issue is assigned to and asks before calling `df_assign`; issues assigned to someone else are never reassigned. The question comes before the transition, so `only-own-issues` doesn't block it unexpectedly.

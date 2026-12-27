@@ -32,10 +32,41 @@ export interface ProjectConfig {
   repoOwner: string
   repoName: string
   repoId?: number
+  /** Target branch for PR/MR. Default: main or master on the remote (whichever exists), then baseBranch. */
+  prBaseBranch?: string
+  /** Comment format for df_pr_comment. Placeholders: {kind} {label} {url} {title} {number} {branch} {base} {key}. */
+  prCommentTemplate?: string
+  /** Default {label} for df_pr_comment (e.g. "FRONT PRO"). */
+  prCommentLabel?: string
+  /** What each board column means and what is needed to leave it. */
+  boards?: BoardGuide[]
   ruleOverrides?: Record<string, boolean>
   projectRules?: Rule[]
   createdAt: string
   updatedAt: string
+}
+
+// ── Boards ──
+
+export interface ColumnGuide {
+  /** Column name exactly as on the Jira board */
+  column: string
+  /** What the column means / what is done there */
+  purpose?: string
+  /** What must be true before moving the issue to the next column */
+  exitCriteria?: string
+  /** Block leaving the column until an attachment was added after the issue entered it */
+  requiresEvidence?: boolean
+}
+
+export interface BoardGuide {
+  /** Jira board id (from df_boards) */
+  boardId: number
+  /** Board name (informative, refreshed from Jira) */
+  name: string
+  /** Free description of the board (e.g. "Inbox: entrada y triage") */
+  description?: string
+  columns: ColumnGuide[]
 }
 
 // ── Flow System ──
@@ -245,7 +276,7 @@ export function isLegacyStartTask(flow: FlowDefinition | null): boolean {
 
 export const PR_READY_FLOW: FlowDefinition = {
   name: 'pr-ready',
-  trigger: "cuando el usuario dice 'PR listo', 'listo para revision', 'abre el PR' (opcionalmente con issue ID)",
+  trigger: "cuando el usuario dice 'PR listo', 'MR listo', 'listo para revision', 'abre el PR' (opcionalmente con issue ID)",
   steps: [
     {
       tool: 'df_status',
@@ -256,13 +287,41 @@ export const PR_READY_FLOW: FlowDefinition = {
       confirm: true,
       note: 'Sube la rama a la del mismo nombre en el remote, sin upstream. Si no hay commits pendientes, continuar',
     },
-    { tool: 'df_issue', note: 'Leer el issue para redactar titulo y descripcion del PR (resumen, que cambia, como probarlo)' },
-    { tool: 'df_pr', confirm: true, note: 'El titulo lleva la clave del issue. Mostrar preview al usuario antes de confirmar' },
-    { tool: 'df_statuses', note: 'Buscar la transicion a "In Review" / "En revision" o equivalente' },
-    { tool: 'df_transition', target: 'In Review', confirm: true, note: 'Si no existe un estado de revision, saltar' },
-    { tool: 'df_comment', confirm: true, note: 'Comentar en el issue el enlace al PR/MR' },
+    { tool: 'df_issue', note: 'Leer el issue para redactar titulo y descripcion breves del PR/MR (que cambia y como probarlo)' },
+    {
+      tool: 'df_pr',
+      confirm: true,
+      note: 'De la rama desarrollada contra main/master (no pasar base salvo que el usuario lo pida). Titulo con la clave del issue. Mostrar preview antes de confirmar. Nunca incluir "Closes/Fixes PROJ-1" ni #done',
+    },
+    {
+      tool: 'df_pr_comment',
+      confirm: true,
+      note: 'Comentar el enlace con el formato del proyecto (ej: "MR FRONT PRO -> url"). Preguntar la etiqueta si el usuario suele usarla y no esta configurada',
+    },
+    {
+      tool: 'df_boards',
+      note: 'Ver en que columna esta el issue, que exige para salir y cual es la siguiente. NO mover el issue automaticamente: preguntar al usuario. Nunca cerrarlo ni pasarlo a una columna final salvo peticion expresa',
+    },
   ],
 }
+
+/** pr-ready as shipped in 0.2.0/0.2.1, used to migrate untouched copies. */
+export const LEGACY_PR_READY_STEPS: FlowStep[] = [
+  {
+    tool: 'df_status',
+    note: 'Comprobar rama, issue deducido, cambios sin commitear y commits sin subir. Si hay cambios sin commitear, preguntar si usar df_commit',
+  },
+  {
+    tool: 'df_push',
+    confirm: true,
+    note: 'Sube la rama a la del mismo nombre en el remote, sin upstream. Si no hay commits pendientes, continuar',
+  },
+  { tool: 'df_issue', note: 'Leer el issue para redactar titulo y descripcion del PR (resumen, que cambia, como probarlo)' },
+  { tool: 'df_pr', confirm: true, note: 'El titulo lleva la clave del issue. Mostrar preview al usuario antes de confirmar' },
+  { tool: 'df_statuses', note: 'Buscar la transicion a "In Review" / "En revision" o equivalente' },
+  { tool: 'df_transition', target: 'In Review', confirm: true, note: 'Si no existe un estado de revision, saltar' },
+  { tool: 'df_comment', confirm: true, note: 'Comentar en el issue el enlace al PR/MR' },
+]
 
 export const FINISH_FLOW: FlowDefinition = {
   name: 'finish-task',
@@ -281,7 +340,7 @@ export const FINISH_FLOW: FlowDefinition = {
 export const DEFAULT_FLOWS: FlowDefinition[] = [DEFAULT_FLOW, PR_READY_FLOW, FINISH_FLOW]
 
 /** Bump when DEFAULT_FLOWS gains new entries so existing installs receive them once. */
-export const DEFAULT_FLOWS_VERSION = 3
+export const DEFAULT_FLOWS_VERSION = 4
 
 // ── Valid Tool Names (for flow validation) ──
 
@@ -315,6 +374,9 @@ export const VALID_TOOL_NAMES = [
   'df_merge',
   'df_pr',
   'df_pr_status',
+  'df_pr_comment',
+  'df_boards',
+  'df_board_guide',
   'df_status',
   'df_commit',
   'df_worklog',

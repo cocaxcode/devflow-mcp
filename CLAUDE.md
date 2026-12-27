@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-MCP server that connects Jira (Cloud + Server) with GitHub/GitLab to automate dev workflows. Branch creation, issue transitions, PR/MR generation, custom flow playbooks, and configurable rules. 47 tools.
+MCP server that connects Jira (Cloud + Server) with GitHub/GitLab to automate dev workflows. Branch creation, issue transitions, PR/MR generation, custom flow playbooks, and configurable rules. 50 tools.
 
 ## Stack
 
@@ -26,6 +26,7 @@ src/
 │   ├── checklist.ts  # df_checklist_fields/get_checklist/update_checklist (3)
 │   ├── git.ts        # df_branch/find_branch/checkout/pull/merge/push/pr/pr_status (8)
 │   ├── workflow.ts   # df_status/commit/worklog/finish (4)
+│   ├── board.ts      # df_boards/board_guide/pr_comment (3)
 │   ├── flow.ts       # df_flow_create/list/get/update/delete (5)
 │   └── rule.ts       # df_rule_create/list/get/update/toggle/delete/project_override/project_add/project_remove (9)
 ├── lib/
@@ -35,6 +36,8 @@ src/
 │   ├── branch.ts     # Branch types/template/slug, issue key from branch, remote validation
 │   ├── rules.ts      # Declarative rule matching, block/warn outcome
 │   ├── secrets.ts    # env:VAR secret references
+│   ├── boards.ts     # Jira boards/columns + column guides, evidence check
+│   ├── pr-comment.ts # PR comment template, closing-directive guard, PR base (main/master)
 │   ├── git/
 │   │   ├── factory.ts   # createGitProvider() factory
 │   │   ├── detect.ts    # Auto-detect Git provider from remote
@@ -54,6 +57,7 @@ src/
 - **Storage**: JSON files in `~/.devflow-mcp/`, configurable via env
 - **Confirm pattern**: Tools with side effects (df_transition, df_assign, df_comment, df_branch, df_push, df_merge, df_pr, df_commit, df_worklog, df_finish, descriptions, attachments) require `confirm: true`; without it they return a preview
 - **No upstream**: never configure `branch.<name>.remote/merge`. Create with `--no-track`, push with explicit `<remote> refs/heads/X:refs/heads/X`, ignore any existing upstream
+- **Never close**: nothing closes/resolves/merges implicitly; closing text is refused unless allowClose. PR/MR target defaults to main/master
 - **Rules**: built-ins are checked by name in the tools and honour block/warn; custom rules are enforced only when they declare `match`
 - **New tools**: add to `VALID_TOOL_NAMES` (flows validate against it) and to README/CLAUDE counts
 - **Git provider factory**: Auto-detects GitHub vs GitLab from remote URL
@@ -75,13 +79,14 @@ src/
 The active project is per server instance (in memory), not a file. Per-project rules and overrides are
 stored inside the project JSON (`projectRules`, `ruleOverrides`). `DEVFLOW_MCP_DIR` overrides the base dir.
 
-## 47 MCP Tools
+## 50 MCP Tools
 
 | Group | Tools | Count |
 |-------|-------|-------|
 | Project | df_project_setup/update/list/switch/delete | 5 |
 | Jira | df_issues/issue/statuses/transition/assign/comment, descriptions (3), attachments (4), checklist (3) | 16 |
 | Git | df_branch/find_branch/checkout/pull/merge/push/pr/pr_status | 8 |
+| Boards | df_boards/board_guide/pr_comment | 3 |
 | Workflow | df_status/commit/worklog/finish | 4 |
 | Flow | df_flow_create/list/get/update/delete | 5 |
 | Rule | df_rule_create/list/get/update/toggle/delete/project_override/project_add/project_remove | 9 |

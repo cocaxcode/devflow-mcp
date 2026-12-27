@@ -6,6 +6,7 @@ import { JiraClient } from '../lib/jira/client.js'
 import { descriptionRevision, editDescription } from '../lib/jira/description.js'
 import { markdownDescription } from '../lib/jira/markdown-description.js'
 import { applyRule, blockedResult, evaluateCustomRules } from '../lib/rules.js'
+import { findColumnOfStatus, hasEvidence, loadBoards } from '../lib/boards.js'
 
 /** Escapa caracteres especiales en valores JQL para prevenir inyección */
 function escapeJql(value: string): string {
@@ -405,7 +406,44 @@ export function registerJiraTools(server: McpServer, storage: Storage): void {
           }
         }
         if (outcome.blocked) return blockedResult(outcome.blocked)
-        const warnings = outcome.warnings.length ? { warnings: outcome.warnings } : {}
+
+        // Guia de columnas: que exige la columna actual para salir y para que sirve la de destino
+        let boardInfo: Record<string, unknown> = {}
+        if (config.boards?.some((b) => b.columns.length)) {
+          const boards = await loadBoards(client, config)
+          const state = await client.getStatusAndAttachments(params.issueKey)
+          const from = findColumnOfStatus(boards, state.statusId)
+          const to = findColumnOfStatus(boards, String(target.to.id))
+          const leaving = from.filter(({ board, column }) => {
+            const dest = to.find((t) => t.board.boardId === board.boardId)
+            if (!dest || dest.column.name === column.name) return false
+            // backwards moves never require the exit criteria
+            return board.columns.indexOf(dest.column) > board.columns.indexOf(column)
+          })
+          const needsEvidence = leaving.find(({ column }) => column.requiresEvidence)
+          if (needsEvidence && !hasEvidence(state)) {
+            return blockedResult(
+              `Bloqueado: la columna '${needsEvidence.column.name}' (${needsEvidence.board.name}) exige evidencia antes de pasar a la siguiente. ` +
+                (needsEvidence.column.exitCriteria ? `Requisito: ${needsEvidence.column.exitCriteria}. ` : '') +
+                'Sube la(s) captura(s) con df_upload_attachments y referencialas con df_comment_attachments (comentario breve, ej: "Captura"); despues repite la transicion.',
+            )
+          }
+          boardInfo = {
+            ...(leaving.length
+              ? {
+                  leaving: leaving.map(({ board, column }) => ({
+                    board: board.name,
+                    column: column.name,
+                    exitCriteria: column.exitCriteria ?? null,
+                  })),
+                }
+              : {}),
+            ...(to.length
+              ? { entering: to.map(({ board, column }) => ({ board: board.name, column: column.name, purpose: column.purpose ?? null })) }
+              : {}),
+          }
+        }
+        const warnings = { ...boardInfo, ...(outcome.warnings.length ? { warnings: outcome.warnings } : {}) }
 
         // Sin confirm → preview
         if (!params.confirm) {

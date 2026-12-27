@@ -4,7 +4,7 @@
   <h1 align="center">@cocaxcode/devflow-mcp</h1>
   <p align="center">
     <strong>Your Jira + GitHub/GitLab workflow, handled by your AI assistant.</strong><br/>
-    One MCP server. 47 tools. Say what you need, it gets done.
+    One MCP server. 50 tools. Say what you need, it gets done.
   </p>
 </p>
 
@@ -15,7 +15,7 @@
   <a href="https://www.npmjs.com/package/@cocaxcode/devflow-mcp">
     <img src="https://img.shields.io/npm/dm/@cocaxcode/devflow-mcp.svg?style=flat-square" alt="downloads" />
   </a>
-  <img src="https://img.shields.io/badge/tools-47-blueviolet?style=flat-square" alt="tools" />
+  <img src="https://img.shields.io/badge/tools-50-blueviolet?style=flat-square" alt="tools" />
   <img src="https://img.shields.io/badge/tests-97-brightgreen?style=flat-square" alt="tests" />
   <img src="https://img.shields.io/badge/node-%3E%3D20-339933?style=flat-square&logo=node.js&logoColor=white" alt="node" />
   <a href="https://github.com/cocaxcode/devflow-mcp/blob/master/LICENSE">
@@ -40,7 +40,7 @@
 
 ## Overview
 
-The most complete MCP server for developer workflow automation. 47 tools that connect Jira (Cloud + Server) with GitHub/GitLab (cloud + self-hosted) — so your AI assistant can manage issues, branches, PRs, and deployments without you ever opening a browser tab.
+The most complete MCP server for developer workflow automation. 50 tools that connect Jira (Cloud + Server) with GitHub/GitLab (cloud + self-hosted) — so your AI assistant can manage issues, branches, PRs, and deployments without you ever opening a browser tab.
 
 It auto-detects your Jira version and git provider, enforces configurable safety rules, and lets you define custom YAML flow playbooks for repeatable workflows. Projects are configured once and remembered — each with its own Jira instance, git provider, branch conventions, credentials, and directory scopes. The project that matches your current directory activates automatically (default), or you can switch to another for the session (active). **All credentials stay local in `~/.devflow-mcp/` — nothing is synced, nothing is tracked, nothing leaves your machine.**
 
@@ -277,7 +277,7 @@ This means you can work across multiple projects with different Jira instances a
 
 ## Tools
 
-47 tools organized in 6 categories: projects (5), Jira (16), Git (8), workflow (4), flows (5) and rules (9).
+50 tools organized in 7 categories: projects (5), Jira (16), Git (8), boards (3), workflow (4), flows (5) and rules (9).
 
 ### Projects (5)
 
@@ -456,12 +456,35 @@ full-replacement tool. Verify Jira's response and reread the issue when appropri
 | `df_pull` | Fast-forward only pull of the same-name branch; reports divergence instead of merging | -- |
 | `df_push` | Push current branch to the same-name branch on the project remote (never sets upstream) | Yes |
 | `df_merge` | Merge a branch into the current one | Yes |
-| `df_pr` | Create PR/MR: optional `base`, `draft`, `reviewers`, `labels`; prefixes the issue key from the branch; requires the branch to be pushed | Yes |
+| `df_pr` | Create PR/MR **from the developed branch to `main`/`master`** (or `prBaseBranch`; `base` only when you ask for another); `draft`, `reviewers`, `labels`; prefixes the issue key; requires the branch to be pushed; refuses closing text (`Closes PROJ-1`, `#done`) unless `allowClose` | Yes |
 | `df_pr_status` | PR/MR state, draft, mergeability, checks/pipeline and reviews | -- |
 
 > **Important:** `df_branch` and `df_checkout` verify the working directory before executing. They **block if there are uncommitted files or commits not present on any remote**, listing exactly what needs attention. This prevents accidental work loss.
 >
 > **No upstream tracking:** devflow never configures `branch.<name>.remote/merge`. Branches are created with `--no-track`, remote branches are checked out as plain local branches, and pushes use an explicit `<remote> refs/heads/<branch>:refs/heads/<branch>` refspec. A manually configured upstream is ignored, so a branch tracking `main` can never push into `main`. This holds even with `branch.autoSetupMerge=always` or `push.autoSetupRemote=true`.
+
+### Boards (3)
+
+A project can have several Jira boards (e.g. **Inbox**, **Development**), each with its own columns. devflow reads them from Jira and lets you attach a guide to each column, so the AI knows what a column means and what is needed to move on.
+
+| Tool | Description | Confirmation |
+|------|-------------|:---:|
+| `df_boards` | Boards of the project (plus configured boards of other projects) with columns, statuses and guides. With an issue: which column it is in, its exit criteria and the next column | -- |
+| `df_board_guide` | Save what a column means (`purpose`), what is needed to leave it (`exitCriteria`) and whether it needs evidence (`requiresEvidence`) | Yes |
+| `df_pr_comment` | Comment the PR/MR link on the issue with the project format, e.g. `MR FRONT PRO -> https://…` (clickable). Never moves or closes the issue | Yes |
+
+```
+df_board_guide: board="Development", column="Demo",
+  purpose="Validar con negocio",
+  exitCriteria="Captura(s) en un comentario breve titulado 'Captura'",
+  requiresEvidence=true
+```
+
+With `requiresEvidence`, `df_transition` refuses to move the issue **forward** out of that column until an attachment was added after the issue entered it (moving back is always allowed). The transition preview shows the exit criteria of the column being left and the purpose of the one being entered.
+
+PR comment format per project (`df_project_update`): `prCommentTemplate` (default `{kind} {label} -> {url}`; variables `{kind}` PR/MR, `{label}`, `{url}`, `{title}`, `{number}`, `{branch}`, `{base}`, `{key}`) and `prCommentLabel` (e.g. `FRONT PRO` in the front repo, `BACK PRO` in the back one). An empty label collapses: `MR -> https://…`.
+
+**Never closes:** devflow never closes, resolves or merges anything on its own. `df_commit`, `df_pr` and `df_pr_comment` refuse text that would close the issue through Jira integrations or smart commits (`Closes PROJ-1`, `Fixes PROJ-1`, `#done`, `#close`, …) unless you explicitly ask (`allowClose`), and the `no-close-issues` rule blocks transitions to done.
 
 ### Workflow (4)
 
@@ -534,7 +557,7 @@ Since 0.2.1 the issue is never assigned without asking. Untouched `start-task` f
 
 ### Default: `pr-ready`
 
-Triggered by _"PR ready"_ / _"open the PR"_: `df_status` → `df_push` → `df_issue` (to write the description) → `df_pr` (preview, then confirm) → `df_statuses` + `df_transition` to *In Review* (skipped if the workflow has none) → `df_comment` with the PR link.
+Triggered by _"PR ready"_ / _"MR listo"_: `df_status` → `df_push` → `df_issue` (to write a short description) → `df_pr` against `main`/`master` (preview, then confirm) → `df_pr_comment` (e.g. `MR FRONT PRO -> url`) → `df_boards` to show the current column, its exit criteria and the next one. **It does not move or close the issue**: it asks.
 
 ### Default: `finish-task`
 

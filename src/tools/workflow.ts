@@ -7,6 +7,8 @@ import { JiraClient } from '../lib/jira/client.js'
 import { isValidIssueKey, issueKeyFromBranch, projectRemote } from '../lib/branch.js'
 import { blockedResult, evaluateCustomRules } from '../lib/rules.js'
 import { checkOwnIssueRule } from './jira.js'
+import { assertNoClosingDirective } from '../lib/pr-comment.js'
+import { loadBoards, locateStatus } from '../lib/boards.js'
 
 function ok(data: unknown) {
   return { content: [{ type: 'text' as const, text: JSON.stringify(data, null, 2) }] }
@@ -109,6 +111,19 @@ export function registerWorkflowTools(server: McpServer, storage: Storage): void
           commitsToPush: branch ? await getCommitsToPush(remote, branch, cwd) : [],
           base: { branch: config.baseBranch, ...((await baseDivergence(cwd, remote, config.baseBranch)) ?? { unknown: true }) },
           pr,
+          ...(issueKey && config.boards?.some((b) => b.columns.length)
+            ? {
+                board: await (async () => {
+                  try {
+                    const client = new JiraClient(config)
+                    const [boards, state] = await Promise.all([loadBoards(client, config), client.getStatusAndAttachments(issueKey)])
+                    return locateStatus(boards, state.statusId)
+                  } catch (err) {
+                    return { error: errorText(err) }
+                  }
+                })(),
+              }
+            : {}),
         })
       } catch (err) {
         return fail(err)
@@ -125,6 +140,10 @@ export function registerWorkflowTools(server: McpServer, storage: Storage): void
       issueKey: z.string().optional().describe('Clave del issue (por defecto la deducida de la rama)'),
       files: z.array(z.string()).optional().describe('Rutas relativas a anadir antes del commit'),
       all: z.boolean().optional().describe('true para anadir todos los cambios (git add -A)'),
+      allowClose: z
+        .boolean()
+        .optional()
+        .describe('Solo si el usuario lo pide expresamente: permite texto que cierra el issue (#done, Closes PROJ-1)'),
       confirm: z.boolean().optional().describe('true para crear el commit'),
     },
     async (params) => {
@@ -140,6 +159,7 @@ export function registerWorkflowTools(server: McpServer, storage: Storage): void
         const firstLine = params.message.split('\n')[0].trim()
         if (!firstLine) throw new Error('El mensaje no puede empezar por una linea vacia')
         const message = key && !params.message.includes(key) ? `${key}: ${params.message.trim()}` : params.message.trim()
+        assertNoClosingDirective({ message }, params.allowClose)
 
         const outcome = await evaluateCustomRules(storage, config.name, 'git', { tool: 'df_commit', branch })
         if (outcome.blocked) return blockedResult(outcome.blocked)

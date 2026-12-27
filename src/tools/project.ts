@@ -5,6 +5,7 @@ import type { ProjectConfig, JiraCloudAuth, JiraServerAuth } from '../lib/types.
 import { JiraClient } from '../lib/jira/client.js'
 import { parseRemoteUrl } from '../lib/git/detect.js'
 import { detectBaseBranch } from '../lib/git-exec.js'
+import { validatePrCommentTemplate } from '../lib/pr-comment.js'
 import { GitLabClient } from '../lib/git/gitlab.js'
 import { canonicalPath } from '../lib/storage.js'
 import { resolveSecret } from '../lib/secrets.js'
@@ -202,6 +203,15 @@ export function registerProjectTools(server: McpServer, storage: Storage): void 
       baseBranch: z.string().optional().describe('Rama base (main/master)'),
       gitRemote: z.string().optional().describe('Remote para fetch/pull/push (por defecto origin)'),
       branchTemplate: z.string().optional().describe('Plantilla de rama con {type}, {key}, {desc}'),
+      prBaseBranch: z
+        .string()
+        .optional()
+        .describe('Rama destino de PR/MR (por defecto main o master del remote). Vacio para volver al defecto'),
+      prCommentTemplate: z
+        .string()
+        .optional()
+        .describe('Formato del comentario del PR/MR en Jira, ej: "{kind} {label} -> {url}". Vacio para volver al defecto'),
+      prCommentLabel: z.string().max(60).optional().describe('Etiqueta por defecto para {label}, ej: "FRONT PRO". Vacio para quitarla'),
       addPath: z.string().optional().describe('Ruta absoluta adicional que pertenece a este proyecto'),
     },
     async (params) => {
@@ -305,6 +315,19 @@ export function registerProjectTools(server: McpServer, storage: Storage): void 
         if (params.branchTemplate) {
           validateBranchTemplate(params.branchTemplate)
           project.branchTemplate = params.branchTemplate
+        }
+
+        if (params.prBaseBranch !== undefined) {
+          const v = params.prBaseBranch.trim()
+          if (v && (v.startsWith('-') || !/^[\w./-]+$/.test(v))) throw new Error(`Rama destino invalida '${v}'`)
+          project.prBaseBranch = v || undefined
+        }
+        if (params.prCommentTemplate !== undefined) {
+          if (params.prCommentTemplate.trim()) validatePrCommentTemplate(params.prCommentTemplate)
+          project.prCommentTemplate = params.prCommentTemplate.trim() ? params.prCommentTemplate : undefined
+        }
+        if (params.prCommentLabel !== undefined) {
+          project.prCommentLabel = params.prCommentLabel.trim() || undefined
         }
 
         if (params.addPath) {

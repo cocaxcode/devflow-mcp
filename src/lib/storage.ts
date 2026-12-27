@@ -5,7 +5,15 @@ import { homedir } from 'node:os'
 import { join, dirname, normalize, basename } from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import type { ProjectConfig, FlowDefinition, ServerConfig, Rule } from './types.js'
-import { DEFAULT_FLOW, DEFAULT_FLOWS, DEFAULT_FLOWS_VERSION, DEFAULT_RULES, isLegacyStartTask } from './types.js'
+import {
+  DEFAULT_FLOW,
+  DEFAULT_FLOWS,
+  DEFAULT_FLOWS_VERSION,
+  DEFAULT_RULES,
+  LEGACY_PR_READY_STEPS,
+  PR_READY_FLOW,
+  isLegacyStartTask,
+} from './types.js'
 
 export function sanitizeName(name: string): string {
   return name
@@ -231,6 +239,11 @@ export class Storage {
     if (seeded > 0 && seeded < 3) {
       const current = await this.readFlow('start-task')
       if (isLegacyStartTask(current)) await this.saveFlow(DEFAULT_FLOW)
+    }
+    // Version 4: pr-ready targets main/master, uses df_pr_comment and never moves the issue on its own.
+    if (seeded > 1 && seeded < 4) {
+      const current = await this.readFlow('pr-ready')
+      if (current && JSON.stringify(current.steps) === JSON.stringify(LEGACY_PR_READY_STEPS)) await this.saveFlow(PR_READY_FLOW)
     }
     await this.setConfig('defaultFlowsVersion', DEFAULT_FLOWS_VERSION)
   }

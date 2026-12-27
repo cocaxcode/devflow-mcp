@@ -7,6 +7,7 @@ import { registerGitTools } from './tools/git.js'
 import { registerFlowTools } from './tools/flow.js'
 import { registerRuleTools } from './tools/rule.js'
 import { registerWorkflowTools } from './tools/workflow.js'
+import { registerBoardTools } from './tools/board.js'
 
 declare const __PKG_VERSION__: string
 
@@ -31,6 +32,11 @@ COMPORTAMIENTO:
 - df_pr, df_commit, df_worklog, df_finish y df_assign requieren confirm:true; sin confirm devuelven preview que debes ensenar al usuario.
 - Si una respuesta trae "warnings" (reglas en modo warn), comunicaselos al usuario.
 - Flows por defecto: start-task (empezar tarea), pr-ready (PR listo) y finish-task (tras el merge).
+- Tableros: un proyecto puede tener varios tableros (ej: Inbox, Development), cada uno con sus columnas. Antes de mover un issue consulta df_boards: dice en que columna esta, para que sirve, que exige para salir (exitCriteria) y cual es la siguiente. Cumple el exitCriteria antes de proponer moverlo y pregunta al usuario; nunca lo muevas por tu cuenta.
+- Evidencias (ej: columna Demo): sube la(s) captura(s) con df_upload_attachments y referencialas con df_comment_attachments en un comentario breve (ej: "Captura"); solo lo necesario. Si la columna tiene requiresEvidence, df_transition bloquea hasta que haya un adjunto nuevo.
+- Si el usuario explica que significa una columna o que hace falta para salir de ella, guardalo con df_board_guide.
+- PR/MR: siempre de la rama desarrollada contra main/master; no pases base salvo que el usuario pida otra rama. Para dejar el enlace en Jira usa df_pr_comment (formato del proyecto, ej: "MR FRONT PRO -> url").
+- Nunca cierres ni resuelvas un issue (ni mergees) salvo peticion expresa: no escribas "Closes/Fixes PROJ-1" ni #done en commits, PR o comentarios. allowClose solo si el usuario lo pide.
 - df_transition, df_branch, df_push, df_merge, df_comment, df_update_description y df_edit_description requieren confirm:true para ejecutar.
 - Para preservar formato usa df_get_description y df_edit_description: inspecciona el preview y confirma con revision y confirmationToken del mismo preview.
 - df_update_description reemplaza toda la descripcion y su formato; solo permite issues asignados al usuario actual.
@@ -68,6 +74,7 @@ export function createServer(storageDir?: string): McpServer {
   registerFlowTools(server, storage)
   registerRuleTools(server, storage)
   registerWorkflowTools(server, storage)
+  registerBoardTools(server, storage)
 
   return server
 }

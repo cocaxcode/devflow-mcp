@@ -4,6 +4,7 @@ import { projectCwd, type Storage } from '../lib/storage.js'
 import { gitExec, gitExecRaw, getWorkingDirStatus, getCurrentBranch, getCommitsToPush } from '../lib/git-exec.js'
 import { createGitProviderClient } from '../lib/git/factory.js'
 import { BRANCH_TYPES, DEFAULT_BRANCH_TEMPLATE, buildBranchName, issueKeyFromBranch, projectRemote } from '../lib/branch.js'
+import { assertNoClosingDirective, resolvePrBase } from '../lib/pr-comment.js'
 import { applyRule, blockedResult, evaluateCustomRules, type RuleContext, type RuleOutcome } from '../lib/rules.js'
 import type { ProjectConfig } from '../lib/types.js'
 
@@ -651,11 +652,18 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
   // ── df_pr ──
   server.tool(
     'df_pr',
-    'Crear un Pull Request (GitHub) o Merge Request (GitLab) para la rama actual. Sin confirm devuelve preview. Antepone la clave del issue (detectada de la rama) al titulo si falta. Exige que la rama este subida.',
+    'Crear un Pull Request (GitHub) o Merge Request (GitLab) de la rama actual contra main/master (salvo que el usuario pida otra base). Sin confirm devuelve preview. Antepone la clave del issue al titulo. Exige que la rama este subida. Nunca cierra el issue ni mergea.',
     {
       title: z.string().describe('Titulo del PR/MR'),
       body: z.string().optional().describe('Descripcion del PR/MR'),
-      base: z.string().optional().describe('Rama destino (por defecto la rama base del proyecto)'),
+      base: z
+        .string()
+        .optional()
+        .describe('Rama destino. Por defecto main o master (o prBaseBranch del proyecto). Solo cambiarla si el usuario lo pide'),
+      allowClose: z
+        .boolean()
+        .optional()
+        .describe('Solo si el usuario lo pide expresamente: permite texto que cierra el issue (Closes PROJ-1, #done)'),
       draft: z.boolean().optional().describe('Crear como borrador'),
       reviewers: z.array(z.string()).optional().describe('Usuarios revisores (login de GitHub / username de GitLab)'),
       labels: z.array(z.string()).optional().describe('Etiquetas'),
@@ -668,7 +676,7 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
         const currentBranch = await getCurrentBranch(cwd)
         if (!currentBranch) throw new Error('No hay rama actual (HEAD desacoplado)')
         const remote = projectRemote(config)
-        const target = await validateBranchRef(`refs/heads/${params.base ?? config.baseBranch}`, cwd)
+        const target = await validateBranchRef(`refs/heads/${await resolvePrBase(config, remote, cwd, params.base)}`, cwd)
 
         // Validar que no estemos en la rama base / destino
         if (currentBranch === (await validateBranchRef(config.baseBranch, cwd)) || currentBranch === target) {
@@ -701,6 +709,7 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
 
         const issueKey = issueKeyFromBranch(currentBranch, config.jiraProjectKey)
         const title = issueKey && !params.title.includes(issueKey) ? `${issueKey}: ${params.title}` : params.title
+        assertNoClosingDirective({ title, body: params.body }, params.allowClose)
 
         const gitClient = createGitProviderClient(config)
 
