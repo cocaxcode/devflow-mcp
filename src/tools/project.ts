@@ -45,9 +45,21 @@ export function registerProjectTools(server: McpServer, storage: Storage): void 
         .string()
         .optional()
         .describe('Plantilla de nombre de rama con {type}, {key}, {desc} (por defecto {type}/{key}-{desc})'),
+      overwrite: z
+        .boolean()
+        .optional()
+        .describe(
+          'Solo si el usuario quiere reconfigurar un proyecto que ya existe: reemplaza Jira/Git/credenciales pero conserva reglas, overrides, tableros, rutas y formato de comentario',
+        ),
     },
     async (params) => {
       try {
+        const previous = await storage.getProject(params.name)
+        if (previous && !params.overwrite) {
+          throw new Error(
+            `Ya existe un proyecto '${params.name}'. Usa df_project_update para cambiar datos sueltos, o overwrite: true para reconfigurarlo entero (se conservan reglas, tableros y rutas).`,
+          )
+        }
         const repoPath = params.path ?? process.cwd()
         if (!repoPath.startsWith('/') && !/^[A-Za-z]:[\\/]/.test(repoPath)) throw new Error('path debe ser una ruta absoluta')
         if (!(await stat(repoPath).catch(() => null))?.isDirectory()) throw new Error(`El directorio ${repoPath} no existe`)
@@ -153,6 +165,14 @@ export function registerProjectTools(server: McpServer, storage: Storage): void 
           repoId,
           createdAt: now,
           updatedAt: now,
+        }
+        if (previous) {
+          // Reconfigure: keep what the user built on top of the connection settings
+          config.createdAt = previous.createdAt
+          config.paths = [...new Set([...config.paths, ...previous.paths])]
+          for (const key of ['projectRules', 'ruleOverrides', 'boards', 'prBaseBranch', 'prCommentTemplate', 'prCommentLabel'] as const) {
+            if (previous[key] !== undefined) (config as unknown as Record<string, unknown>)[key] = previous[key]
+          }
         }
 
         await storage.saveProject(config)
@@ -432,12 +452,36 @@ export function registerProjectTools(server: McpServer, storage: Storage): void 
   // ── df_project_delete ──
   server.tool(
     'df_project_delete',
-    'Eliminar un proyecto configurado.',
+    'Eliminar un proyecto configurado (sus credenciales, reglas propias y guias de tableros). Sin confirm devuelve preview.',
     {
       name: z.string().describe('Nombre del proyecto a eliminar'),
+      confirm: z.boolean().optional().describe('true para eliminarlo'),
     },
     async (params) => {
       try {
+        const existing = await storage.getProject(params.name)
+        if (!existing) throw new Error(`Proyecto '${params.name}' no encontrado`)
+        if (!params.confirm) {
+          return {
+            content: [
+              {
+                type: 'text' as const,
+                text: JSON.stringify(
+                  {
+                    preview: true,
+                    project: existing.name,
+                    paths: existing.paths,
+                    projectRules: existing.projectRules?.length ?? 0,
+                    boards: existing.boards?.length ?? 0,
+                    message: 'Se borrara la configuracion del proyecto (incluidas credenciales). Usa confirm: true para eliminarlo.',
+                  },
+                  null,
+                  2,
+                ),
+              },
+            ],
+          }
+        }
         await storage.deleteProject(params.name)
         return {
           content: [{ type: 'text' as const, text: `Proyecto '${params.name}' eliminado` }],

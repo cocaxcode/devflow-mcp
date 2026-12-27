@@ -29,6 +29,28 @@ function secureBaseUrl(baseUrl: string): string {
   return baseUrl.replace(/\/+$/, '')
 }
 
+/** GitLab returns {message: string | string[] | Record<string, string[]>} or {error}; surface it briefly. */
+async function gitlabErrorDetail(res: Response): Promise<string> {
+  try {
+    const text = await res.text()
+    const body = JSON.parse(text) as { message?: unknown; error?: unknown }
+    const raw = body.message ?? body.error
+    const msg =
+      typeof raw === 'string'
+        ? raw
+        : Array.isArray(raw)
+          ? raw.join('; ')
+          : raw && typeof raw === 'object'
+            ? Object.entries(raw as Record<string, unknown>)
+                .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : String(v)}`)
+                .join('; ')
+            : ''
+    return msg ? ` — ${msg.slice(0, 300)}` : ''
+  } catch {
+    return ''
+  }
+}
+
 export class GitLabClient implements GitProviderClient {
   private readonly token: string
   private readonly baseUrl: string
@@ -188,16 +210,20 @@ export class GitLabClient implements GitProviderClient {
     }
 
     if (!res.ok) {
+      const detail = await gitlabErrorDetail(res)
       if (res.status === 401) {
-        throw new Error('Token de GitLab invalido. Usa df_project_update para actualizar.')
+        throw new Error('Token de GitLab invalido o caducado. Usa df_project_update para actualizar.')
+      }
+      if (res.status === 403) {
+        throw new Error(`GitLab: sin permisos (el token necesita scope 'api' y rol Developer o superior)${detail}`)
       }
       if (res.status === 404) {
         throw new Error(`Recurso no encontrado en GitLab: ${path}`)
       }
       if (res.status === 409) {
-        throw new Error('GitLab: ya existe un merge request para esta rama')
+        throw new Error(`GitLab: ya existe un merge request para esta rama${detail}`)
       }
-      throw new Error(`GitLab: HTTP ${res.status}`)
+      throw new Error(`GitLab: HTTP ${res.status}${detail}`)
     }
 
     return (await res.json()) as T
