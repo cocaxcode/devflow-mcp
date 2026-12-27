@@ -14,15 +14,18 @@ jobs:
     name: ${{ matrix.os }} / node ${{ matrix.node }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    continue-on-error: ${{ matrix.optional == true }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
         node: [20, 22, 24]
-        # macOS runners are scarce on GitHub (jobs get cancelled waiting for one): a single Node version is enough
+        # GitHub's macOS arm64 runners have capacity limits (jobs can be cancelled before starting):
+        # one non-blocking macOS job, Linux and Windows are the required gate.
         include:
-          - os: macos-14
+          - os: macos-latest
             node: 22
+            optional: true
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
