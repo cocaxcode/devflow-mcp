@@ -45,28 +45,31 @@ it('previews and publishes a fresh branch, then skips a repeat push', async () =
   execFileSync('git', ['init', '--bare', remote])
   git('remote', 'add', 'origin', remote)
   git('commit', '--allow-empty', '-m', 'feature work')
+  git('config', 'push.autoSetupRemote', 'true')
   const preview = await callTool(ctx.client, 'df_push')
-  expect(JSON.parse(preview.text).action).toContain('--set-upstream')
+  expect(JSON.parse(preview.text).action).not.toContain('--set-upstream')
   const pushed = await callTool(ctx.client, 'df_push', { confirm: true })
   expect(JSON.parse(pushed.text).success).toBe(true)
-  expect(git('rev-parse', '@{u}')).toBe(git('rev-parse', 'HEAD'))
+  expect(execFileSync('git', ['--git-dir', remote, 'rev-parse', 'refs/heads/feature'], { encoding: 'utf8' }).trim()).toBe(git('rev-parse', 'HEAD'))
+  expect(() => git('rev-parse', '--abbrev-ref', '@{u}')).toThrow()
   const repeat = await callTool(ctx.client, 'df_push', { confirm: true })
   expect(JSON.parse(repeat.text).skipped).toBe(true)
 })
 
 it.each(['origin/release/test', 'refs/remotes/origin/release/test', 'remotes/origin/release/test'])(
-  'checks out remote branch %s as a local tracking branch, without detached HEAD',
+  'checks out remote branch %s as a local branch without upstream, without detached HEAD',
   async (branch) => {
     const remote = `${ctx.tempDir}/.git/remote.git`
     execFileSync('git', ['init', '--bare', remote])
     git('remote', 'add', 'origin', remote)
-    git('push', '--set-upstream', 'origin', 'feature')
+    git('config', 'branch.autoSetupMerge', 'always')
+    git('push', 'origin', 'feature')
     git('push', 'origin', 'HEAD:refs/heads/release/test')
     git('fetch', 'origin')
     const result = await callTool(ctx.client, 'df_checkout', { branch })
     expect(result.isError).not.toBe(true)
     expect(git('branch', '--show-current')).toBe('release/test')
-    expect(git('rev-parse', '--abbrev-ref', '@{u}')).toBe('origin/release/test')
+    expect(() => git('rev-parse', '--abbrev-ref', '@{u}')).toThrow()
   },
 )
 
@@ -77,10 +80,65 @@ it('blocks a development branch qualified by a configured remote', async () => {
   expect(result.text).toContain('no-merge-from-dev')
 })
 
-it('reports a missing upstream when checking out', async () => {
+it('checks out without requiring upstream on the current branch', async () => {
+  const result = await callTool(ctx.client, 'df_checkout', { branch: 'main' })
+  expect(result.isError).not.toBe(true)
+  expect(git('branch', '--show-current')).toBe('main')
+})
+
+it('blocks checkout when commits are not on any remote, even without upstream', async () => {
+  const remote = `${ctx.tempDir}/.git/remote.git`
+  execFileSync('git', ['init', '--bare', remote])
+  git('remote', 'add', 'origin', remote)
+  git('push', 'origin', 'main', 'feature')
+  git('commit', '--allow-empty', '-m', 'local only')
   const result = await callTool(ctx.client, 'df_checkout', { branch: 'main' })
   expect(result.isError).toBe(true)
-  expect(result.text).toContain('upstream')
+  expect(result.text).toContain('local only')
+  expect(git('branch', '--show-current')).toBe('feature')
+})
+
+it('creates a branch from the fetched remote base without upstream', async () => {
+  const remote = `${ctx.tempDir}/.git/remote.git`
+  execFileSync('git', ['init', '--bare', remote])
+  git('remote', 'add', 'origin', remote)
+  git('push', 'origin', 'main', 'feature')
+  // Someone else advances main on the remote; local main stays behind.
+  git('switch', '-c', 'tmp', 'main')
+  git('commit', '--allow-empty', '-m', 'remote main work')
+  git('push', 'origin', 'tmp:main')
+  git('switch', 'feature')
+  git('branch', '-D', 'tmp')
+  git('update-ref', 'refs/remotes/origin/main', git('rev-parse', 'main'))
+  const remoteMain = execFileSync('git', ['--git-dir', remote, 'rev-parse', 'refs/heads/main'], { encoding: 'utf8' }).trim()
+  git('config', 'branch.autoSetupMerge', 'always')
+  const preview = await callTool(ctx.client, 'df_branch', { issueKey: 'T-1', type: 'feat', description: 'x' })
+  expect(JSON.parse(preview.text).actions.join(' ')).toContain('--no-track')
+  const result = await callTool(ctx.client, 'df_branch', { issueKey: 'T-1', type: 'feat', description: 'x', confirm: true })
+  expect(result.isError, result.text).not.toBe(true)
+  expect(git('branch', '--show-current')).toBe('feat/T-1-x')
+  expect(git('rev-parse', 'HEAD')).toBe(remoteMain)
+  expect(() => git('rev-parse', '--abbrev-ref', '@{u}')).toThrow()
+})
+
+it('creates a branch from local base when there is no remote', async () => {
+  const result = await callTool(ctx.client, 'df_branch', { issueKey: 'T-2', type: 'fix', description: 'y', confirm: true })
+  expect(result.isError, result.text).not.toBe(true)
+  expect(git('branch', '--show-current')).toBe('fix/T-2-y')
+  expect(git('rev-parse', 'HEAD')).toBe(git('rev-parse', 'main'))
+})
+
+it('ignores a configured upstream and pushes only to the same-name branch', async () => {
+  const remote = `${ctx.tempDir}/.git/remote.git`
+  execFileSync('git', ['init', '--bare', remote])
+  git('remote', 'add', 'origin', remote)
+  git('push', 'origin', 'main')
+  git('branch', '--set-upstream-to', 'origin/main', 'feature')
+  git('commit', '--allow-empty', '-m', 'feature work')
+  const result = await callTool(ctx.client, 'df_push', { confirm: true })
+  expect(result.isError, result.text).not.toBe(true)
+  expect(execFileSync('git', ['--git-dir', remote, 'rev-parse', 'refs/heads/main'], { encoding: 'utf8' }).trim()).toBe(git('rev-parse', 'main'))
+  expect(execFileSync('git', ['--git-dir', remote, 'rev-parse', 'refs/heads/feature'], { encoding: 'utf8' }).trim()).toBe(git('rev-parse', 'HEAD'))
 })
 
 it('does not hide Git errors when status is read outside a repository', async () => {
@@ -110,17 +168,17 @@ it.each(['push.default', 'remote.origin.push'])('pushes only the current branch 
   expect(execFileSync('git', ['--git-dir', remote, 'tag', '--list'], { encoding: 'utf8' }).trim()).toBe('')
 })
 
-it('blocks pushing a feature branch tracking protected main', async () => {
+it('blocks pushing directly from protected main', async () => {
   const remote = `${ctx.tempDir}/.git/remote.git`
   execFileSync('git', ['init', '--bare', remote])
   git('remote', 'add', 'origin', remote)
   git('push', 'origin', 'main')
-  git('branch', '--set-upstream-to', 'origin/main', 'feature')
-  git('commit', '--allow-empty', '-m', 'feature work')
+  git('switch', 'main')
+  git('commit', '--allow-empty', '-m', 'main work')
   const result = await callTool(ctx.client, 'df_push', { confirm: true })
   expect(result.isError).toBe(true)
   expect(result.text).toContain('no-merge-to-base')
-  expect(execFileSync('git', ['--git-dir', remote, 'rev-parse', 'refs/heads/main'], { encoding: 'utf8' }).trim()).toBe(git('rev-parse', 'main'))
+  expect(execFileSync('git', ['--git-dir', remote, 'rev-parse', 'refs/heads/main'], { encoding: 'utf8' }).trim()).toBe(git('rev-parse', 'main~1'))
 })
 
 it('resolves development merge aliases and merges an allowed full reference', async () => {
@@ -150,7 +208,7 @@ it('checks out a unique remote-only short branch and rejects ambiguous remote na
   const remote = `${ctx.tempDir}/.git/remote.git`
   execFileSync('git', ['init', '--bare', remote])
   git('remote', 'add', 'origin', remote)
-  git('push', '--set-upstream', 'origin', 'feature')
+  git('push', 'origin', 'feature')
   git('push', 'origin', 'HEAD:refs/heads/release/test', 'HEAD:refs/heads/shared')
   git('fetch', 'origin')
   git('remote', 'add', 'upstream', remote)
@@ -161,13 +219,13 @@ it('checks out a unique remote-only short branch and rejects ambiguous remote na
   const explicit = await callTool(ctx.client, 'df_checkout', { branch: 'upstream/shared' })
   expect(explicit.isError).not.toBe(true)
   expect(git('branch', '--show-current')).toBe('shared')
-  expect(git('rev-parse', '--abbrev-ref', '@{u}')).toBe('upstream/shared')
+  expect(() => git('rev-parse', '--abbrev-ref', '@{u}')).toThrow()
   git('switch', 'feature')
   git('update-ref', '-d', 'refs/remotes/upstream/release/test')
   const unique = await callTool(ctx.client, 'df_checkout', { branch: 'release/test' })
   expect(unique.isError).not.toBe(true)
   expect(git('branch', '--show-current')).toBe('release/test')
-  expect(git('rev-parse', '--abbrev-ref', '@{u}')).toBe('origin/release/test')
+  expect(() => git('rev-parse', '--abbrev-ref', '@{u}')).toThrow()
 })
 
 it('rejects ambiguous, non-branch, and unsafe merge references', async () => {

@@ -425,15 +425,17 @@ full-replacement tool. Verify Jira's response and reread the issue when appropri
 
 | Tool | Description | Confirmation |
 |------|-------------|:---:|
-| `df_branch` | Create branch (`feat/` or `fix/`) from base | Yes |
+| `df_branch` | Create branch (`feat/` or `fix/`) from the freshly fetched remote base, without upstream | Yes |
 | `df_find_branch` | Search branch by issue key | -- |
 | `df_checkout` | Switch branch (with safety guard) | -- |
 | `df_pull` | Pull current branch from remote | -- |
-| `df_push` | Push current branch to remote | Yes |
+| `df_push` | Push current branch to the same-name branch on `origin` (never sets upstream) | Yes |
 | `df_merge` | Merge a branch into the current one | Yes |
 | `df_pr` | Create PR (GitHub) or MR (GitLab) | -- |
 
 > **Important:** `df_branch`, `df_checkout`, and `df_push` verify the working directory before executing. They **block if there are uncommitted files or unpushed commits**, listing exactly what needs attention. This prevents accidental work loss.
+>
+> **No upstream tracking:** devflow never configures `branch.<name>.remote/merge`. Branches are created with `--no-track`, remote branches are checked out as plain local branches, and pushes use an explicit `origin refs/heads/<branch>:refs/heads/<branch>` refspec. "Unpushed" means commits that no remote-tracking ref contains.
 
 ### Flows (5)
 

@@ -85,7 +85,7 @@ export interface GitRemoteInfo {
 }
 
 export interface WorkingDirStatus {
-  hasUpstream: boolean
+  hasRemote: boolean
   clean: boolean
   uncommittedFiles: string[]
   unpushedCommits: string[]
@@ -177,7 +177,7 @@ export const DEFAULT_FLOW: FlowDefinition = {
     {
       tool: 'df_branch',
       confirm: true,
-      note: 'Solo si df_find_branch no encontro rama. Internamente: checkout main/master, pull, crear rama',
+      note: 'Solo si df_find_branch no encontro rama. Internamente: fetch de la rama base desde origin y crear la rama con --no-track (sin upstream)',
     },
     {
       tool: 'df_statuses',

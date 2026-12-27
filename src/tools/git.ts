@@ -1,12 +1,26 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import type { Storage } from '../lib/storage.js'
-import { gitExec, gitExecRaw, getWorkingDirStatus, getCurrentBranch } from '../lib/git-exec.js'
+import { gitExec, gitExecRaw, getWorkingDirStatus, getCurrentBranch, getCommitsToPush } from '../lib/git-exec.js'
 import { createGitProviderClient } from '../lib/git/factory.js'
 
 /** Resuelve el directorio de trabajo del proyecto */
 function getProjectCwd(config: { paths: string[] }): string {
   return config.paths[0] ?? process.cwd()
+}
+
+/** Remote used for fetch/pull/push. Branches never get upstream tracking configured. */
+const DEFAULT_REMOTE = 'origin'
+
+async function hasRemote(name: string, cwd: string): Promise<boolean> {
+  return (await gitExec(['remote'], cwd)).split('\n').includes(name)
+}
+
+function pendingChangesMessage(status: { uncommittedFiles: string[]; unpushedCommits: string[] }): string {
+  const parts: string[] = []
+  if (status.uncommittedFiles.length > 0) parts.push(`Archivos sin commitear:\n${status.uncommittedFiles.join('\n')}`)
+  if (status.unpushedCommits.length > 0) parts.push(`Commits que no estan en ningun remote:\n${status.unpushedCommits.join('\n')}`)
+  return parts.join('\n\n')
 }
 
 async function validateBranchRef(ref: string, cwd: string): Promise<string> {
@@ -52,7 +66,7 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
   // ── df_branch ──
   server.tool(
     'df_branch',
-    'Crear una nueva branch desde la rama base con formato feat/PROJ-123-desc o fix/PROJ-123-desc. Requiere confirm: true. Verifica que no haya cambios sin pushear.',
+    'Crear una nueva branch desde la rama base (actualizada desde el remote) con formato feat/PROJ-123-desc o fix/PROJ-123-desc, sin upstream/tracking. Requiere confirm: true. Verifica que no haya cambios sin commitear ni commits sin subir.',
     {
       issueKey: z.string().describe('Clave del issue de Jira (ej: PROJ-123)'),
       type: z.enum(['feat', 'fix']).describe('Tipo de branch: feat o fix'),
@@ -67,26 +81,22 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
         // Guard: verificar working directory limpio
         const status = await getWorkingDirStatus(cwd)
         if (!status.clean) {
-          const parts: string[] = []
-          if (status.uncommittedFiles.length > 0) {
-            parts.push(`Archivos sin commitear:\n${status.uncommittedFiles.join('\n')}`)
-          }
-          if (!status.hasUpstream) parts.push('La rama actual no tiene upstream configurado.')
-          if (status.unpushedCommits.length > 0) {
-            parts.push(`Commits sin pushear:\n${status.unpushedCommits.join('\n')}`)
-          }
           return {
             isError: true,
             content: [{
               type: 'text' as const,
-              text: `Error: Hay cambios pendientes. Resuelve antes de crear la branch.\n\n${parts.join('\n\n')}`,
+              text: `Error: Hay cambios pendientes. Resuelve antes de crear la branch.\n\n${pendingChangesMessage(status)}`,
             }],
           }
         }
 
         const branchName = `${params.type}/${params.issueKey}-${params.description}`
         await validateBranchRef(branchName, cwd)
-        await validateBranchRef(config.baseBranch, cwd)
+        const baseBranch = await validateBranchRef(config.baseBranch, cwd)
+        const useRemote = await hasRemote(DEFAULT_REMOTE, cwd)
+        const startPoint = useRemote ? `refs/remotes/${DEFAULT_REMOTE}/${baseBranch}` : `refs/heads/${baseBranch}`
+        const fetchArgs = ['fetch', '--no-tags', '--', DEFAULT_REMOTE, `+refs/heads/${baseBranch}:${startPoint}`]
+        const switchArgs = ['switch', '--no-track', '-c', branchName, startPoint]
 
         // Sin confirm → preview
         if (!params.confirm) {
@@ -97,10 +107,10 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
                 preview: true,
                 branch: branchName,
                 baseBranch: config.baseBranch,
+                upstream: false,
                 actions: [
-                  `git checkout ${config.baseBranch}`,
-                  `git pull origin ${config.baseBranch}`,
-                  `git checkout -b ${branchName}`,
+                  ...(useRemote ? [`git ${fetchArgs.join(' ')}`] : []),
+                  `git ${switchArgs.join(' ')}`,
                 ],
                 message: 'Usa confirm: true para crear la branch.',
               }, null, 2),
@@ -119,10 +129,9 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
           // Branch no existe — OK
         }
 
-        // Ejecutar: checkout base → pull → create branch
-        await gitExec(['checkout', config.baseBranch], cwd)
-        await gitExec(['pull', 'origin', config.baseBranch], cwd)
-        await gitExec(['checkout', '-b', branchName], cwd)
+        // Ejecutar: fetch base → crear rama desde la base actualizada, sin tracking
+        if (useRemote) await gitExec(fetchArgs, cwd)
+        await gitExec(switchArgs, cwd)
 
         return {
           content: [{
@@ -131,6 +140,8 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
               success: true,
               branch: branchName,
               baseBranch: config.baseBranch,
+              from: startPoint,
+              upstream: false,
             }, null, 2),
           }],
         }
@@ -190,7 +201,7 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
   // ── df_checkout ──
   server.tool(
     'df_checkout',
-    'Cambiar a una rama existente. Verifica que no haya cambios sin pushear antes.',
+    'Cambiar a una rama existente (local o remota). Las remotas se crean como rama local sin upstream. Verifica que no haya cambios sin commitear ni commits sin subir.',
     {
       branch: z.string().describe('Nombre de la rama'),
     },
@@ -204,19 +215,11 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
         // Guard: verificar working directory limpio
         const status = await getWorkingDirStatus(cwd)
         if (!status.clean) {
-          const parts: string[] = []
-          if (status.uncommittedFiles.length > 0) {
-            parts.push(`Archivos sin commitear:\n${status.uncommittedFiles.join('\n')}`)
-          }
-          if (!status.hasUpstream) parts.push('La rama actual no tiene upstream configurado.')
-          if (status.unpushedCommits.length > 0) {
-            parts.push(`Commits sin pushear:\n${status.unpushedCommits.join('\n')}`)
-          }
           return {
             isError: true,
             content: [{
               type: 'text' as const,
-              text: `Error: Hay cambios pendientes. Resuelve antes de cambiar de rama.\n\n${parts.join('\n\n')}`,
+              text: `Error: Hay cambios pendientes. Resuelve antes de cambiar de rama.\n\n${pendingChangesMessage(status)}`,
             }],
           }
         }
@@ -234,8 +237,16 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
           resolvedRef = matches[0]
         }
         if (resolvedRef.startsWith('refs/remotes/')) {
-          // Create an attached local tracking branch rather than checking out a remote in detached HEAD.
-          await gitExec(['switch', '--track', '--', resolvedRef], cwd)
+          // Create an attached local branch (no upstream) rather than checking out a remote in detached HEAD.
+          const remoteBranch = resolvedRef.slice('refs/remotes/'.length)
+          const remotes = (await gitExec(['remote'], cwd)).split('\n').filter(Boolean)
+          const remote = remotes.sort((a, b) => b.length - a.length).find((name) => remoteBranch.startsWith(`${name}/`))
+          if (!remote) throw new Error('Referencia remota invalida')
+          const localName = remoteBranch.slice(remote.length + 1)
+          await validateBranchRef(`refs/heads/${localName}`, cwd)
+          const local = await gitExecRaw(['rev-parse', '--verify', '-q', `refs/heads/${localName}`], cwd)
+          if (local.code === 0) await gitExec(['switch', '--', localName], cwd)
+          else await gitExec(['switch', '--no-track', '-c', localName, resolvedRef], cwd)
         } else if (resolvedRef.startsWith('refs/heads/')) {
           await gitExec(['switch', '--', resolvedRef.slice('refs/heads/'.length)], cwd)
         } else {
@@ -268,7 +279,7 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
         const config = await storage.resolveProject(process.cwd())
         const cwd = getProjectCwd(config)
         const branch = await getCurrentBranch(cwd)
-        const output = await gitExec(['pull', 'origin', branch], cwd)
+        const output = await gitExec(['pull', '--no-tags', '--', DEFAULT_REMOTE, `refs/heads/${await validateBranchRef(`refs/heads/${branch}`, cwd)}`], cwd)
 
         return {
           content: [{
@@ -406,7 +417,7 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
   // ── df_push ──
   server.tool(
     'df_push',
-    'Hacer push de la rama actual al remote. Requiere confirm: true para ejecutar. Sin confirm devuelve preview.',
+    'Hacer push de la rama actual a la rama del mismo nombre en origin, sin configurar upstream. Requiere confirm: true para ejecutar. Sin confirm devuelve preview.',
     {
       confirm: z.boolean().optional().describe('true para ejecutar el push'),
     },
@@ -417,18 +428,12 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
         const branch = await getCurrentBranch(cwd)
 
         const status = await getWorkingDirStatus(cwd)
-        let remote = 'origin'
-        let destination = `refs/heads/${branch}`
-        if (status.hasUpstream) {
-          const remoteConfig = await gitExec(['config', '--get-all', `branch.${branch}.remote`], cwd)
-          const mergeConfig = await gitExec(['config', '--get-all', `branch.${branch}.merge`], cwd)
-          if (remoteConfig.includes('\n') || mergeConfig.includes('\n') || !mergeConfig.startsWith('refs/heads/')) {
-            throw new Error('Upstream ambiguo o invalido')
-          }
-          remote = remoteConfig
-          destination = mergeConfig
-        }
-        if (!branch || remote.startsWith('-') || !remote || destination !== `refs/heads/${await validateBranchRef(destination, cwd)}`) {
+        // Upstream config (branch.<name>.remote/merge) is ignored on purpose: always same-name branch on origin.
+        const remote = DEFAULT_REMOTE
+        if (!branch) throw new Error('No hay rama actual (HEAD desacoplado)')
+        if (!await hasRemote(remote, cwd)) throw new Error(`No existe el remote '${remote}'`)
+        const destination = `refs/heads/${branch}`
+        if (destination !== `refs/heads/${await validateBranchRef(destination, cwd)}`) {
           throw new Error('Destino de push invalido')
         }
 
@@ -457,7 +462,8 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
           }
         }
 
-        if (status.unpushedCommits.length === 0) {
+        const commits = await getCommitsToPush(remote, branch, cwd)
+        if (commits.length === 0) {
           return {
             content: [{
               type: 'text' as const,
@@ -478,8 +484,9 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
               text: JSON.stringify({
                 preview: true,
                 branch,
-                commits: status.unpushedCommits,
-                action: `git push --no-follow-tags --recurse-submodules=no ${status.hasUpstream ? '' : '--set-upstream '}${remote} refs/heads/${branch}:${destination}`,
+                commits,
+                upstream: false,
+                action: `git push --no-follow-tags --recurse-submodules=no ${remote} refs/heads/${branch}:${destination}`,
                 message: 'Usa confirm: true para ejecutar el push.',
               }, null, 2),
             }],
@@ -487,7 +494,7 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
         }
 
         // Con confirm → ejecutar
-        const output = await gitExec(['push', '--no-follow-tags', '--recurse-submodules=no', ...(status.hasUpstream ? [] : ['--set-upstream']), '--', remote, `refs/heads/${branch}:${destination}`], cwd)
+        const output = await gitExec(['push', '--no-follow-tags', '--recurse-submodules=no', '--', remote, `refs/heads/${branch}:${destination}`], cwd)
 
         return {
           content: [{
@@ -495,7 +502,7 @@ export function registerGitTools(server: McpServer, storage: Storage): void {
             text: JSON.stringify({
               success: true,
               branch,
-              pushedCommits: status.unpushedCommits.length,
+              pushedCommits: commits.length,
               output: output || 'Push completado.',
             }, null, 2),
           }],

@@ -23,7 +23,8 @@ PROYECTOS:
 - df_project_switch cambia el active de sesion (no persiste).
 
 COMPORTAMIENTO:
-- df_checkout y df_branch bloquean si hay cambios sin commitear/pushear. Si pasa, avisa al usuario.
+- df_checkout y df_branch bloquean si hay cambios sin commitear o commits que no estan en ningun remote. Si pasa, avisa al usuario.
+- devflow nunca configura upstream: df_branch crea con --no-track, df_checkout de remotas crea rama local sin tracking y df_push empuja a la rama del mismo nombre en origin.
 - df_transition, df_branch, df_update_description y df_edit_description requieren confirm:true para ejecutar.
 - Para preservar formato usa df_get_description y df_edit_description: inspecciona el preview y confirma con revision y confirmationToken del mismo preview.
 - df_update_description reemplaza toda la descripcion y su formato; solo permite issues asignados al usuario actual.

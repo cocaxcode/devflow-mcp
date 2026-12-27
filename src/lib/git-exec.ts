@@ -36,22 +36,35 @@ export async function getWorkingDirStatus(cwd?: string): Promise<WorkingDirStatu
     uncommittedFiles.push(...statusOutput.split('\n').filter(Boolean))
   }
 
-  // Resolve upstream separately so other git errors are never mistaken for an empty log.
-  const upstream = await gitExecRaw(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], cwd)
-  let hasUpstream = true
-  if (upstream.code !== 0) {
-    if (/no upstream configured/i.test(upstream.stderr)) hasUpstream = false
-    else throw new Error(upstream.stderr || 'No se pudo resolver upstream')
+  // Upstream tracking is intentionally ignored: "unpushed" means commits reachable from HEAD
+  // that no remote-tracking ref contains. Branches never need branch.<name>.remote/merge.
+  const remotes = (await gitExec(['remote'], cwd)).split('\n').filter(Boolean)
+  const hasRemote = remotes.length > 0
+  if (hasRemote) {
+    const head = await gitExecRaw(['rev-parse', '--verify', '-q', 'HEAD'], cwd)
+    if (head.code === 0) {
+      const logOutput = await gitExec(['log', '--oneline', 'HEAD', '--not', '--remotes'], cwd)
+      if (logOutput) unpushedCommits.push(...logOutput.split('\n').filter(Boolean))
+    }
   }
-  const logOutput = await gitExec(hasUpstream ? ['log', '@{u}..', '--oneline'] : ['log', '--oneline'], cwd)
-  if (logOutput) unpushedCommits.push(...logOutput.split('\n').filter(Boolean))
 
   return {
-    hasUpstream,
-    clean: hasUpstream && uncommittedFiles.length === 0 && unpushedCommits.length === 0,
+    hasRemote,
+    clean: uncommittedFiles.length === 0 && unpushedCommits.length === 0,
     uncommittedFiles,
     unpushedCommits,
   }
+}
+
+/** Commits of HEAD missing from `<remote>/<branch>` (or from every ref of that remote if the branch was never pushed). */
+export async function getCommitsToPush(remote: string, branch: string, cwd?: string): Promise<string[]> {
+  const remoteRef = `refs/remotes/${remote}/${branch}`
+  const exists = await gitExecRaw(['rev-parse', '--verify', '-q', remoteRef], cwd)
+  const args = exists.code === 0
+    ? ['log', '--oneline', `${remoteRef}..HEAD`]
+    : ['log', '--oneline', 'HEAD', '--not', `--remotes=${remote}`]
+  const output = await gitExec(args, cwd)
+  return output ? output.split('\n').filter(Boolean) : []
 }
 
 export async function getCurrentBranch(cwd?: string): Promise<string> {
