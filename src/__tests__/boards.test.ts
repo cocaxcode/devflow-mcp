@@ -381,7 +381,7 @@ describe('PR/MR target is main/master', () => {
     execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare])
     git('remote', 'add', 'origin', bare)
   })
-  const prRoutes = (calls: { base?: string }) => [
+  const prRoutes = (_calls: { base?: string }) => [
     { method: 'GET', url: /merge_requests\?/, body: [] },
     {
       method: 'POST',

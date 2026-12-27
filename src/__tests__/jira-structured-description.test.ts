@@ -434,7 +434,7 @@ describe('structured Jira descriptions over MCP', () => {
       jiraApiVersion: '2',
       jiraAuth: { type: 'server', pat: 'test' },
     })
-    let description = '[ ] Same\n* [X] Same\n** [X] Unique\n'
+    const description = '[ ] Same\n* [X] Same\n** [X] Unique\n'
     const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       if (init?.method === 'PUT') throw new Error('unexpected write')
       if (String(input).endsWith('/myself')) return Response.json({ name: 'owner' })

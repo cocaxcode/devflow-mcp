@@ -183,7 +183,7 @@ export class JiraClient {
       url.password ||
       url.origin !== base.origin ||
       !allowedPath ||
-      /[\[\]|\r\n]/.test(url.href)
+      /[[\]|\r\n]/.test(url.href)
     )
       throw new Error('URL de adjunto fuera del endpoint Jira verificado')
     return url.href
@@ -569,9 +569,9 @@ export class JiraClient {
       res = await fetch(url, init)
     } catch (err) {
       if (err instanceof DOMException && err.name === 'TimeoutError') {
-        throw new Error(`Jira no responde (timeout ${timeoutMs / 1000}s)`)
+        throw new Error(`Jira no responde (timeout ${timeoutMs / 1000}s)`, { cause: err })
       }
-      throw new Error(`Jira no accesible: ${err instanceof Error ? err.message : String(err)}`)
+      throw new Error(`Jira no accesible: ${err instanceof Error ? err.message : String(err)}`, { cause: err })
     }
 
     if (!res.ok) {

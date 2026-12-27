@@ -112,6 +112,7 @@ export function registerChecklistTools(server: McpServer, storage: Storage): voi
         } catch (err) {
           throw new Error(
             `PUT enviado; resultado sin verificar. Vuelve a leer antes de reintentar: ${err instanceof Error ? err.message : String(err)}`,
+            { cause: err },
           )
         }
         if (raw !== after)

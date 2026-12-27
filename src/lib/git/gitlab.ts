@@ -182,9 +182,9 @@ export class GitLabClient implements GitProviderClient {
       res = await fetch(url, init)
     } catch (err) {
       if (err instanceof DOMException && err.name === 'TimeoutError') {
-        throw new Error('GitLab no responde (timeout 30s)')
+        throw new Error('GitLab no responde (timeout 30s)', { cause: err })
       }
-      throw new Error(`GitLab no accesible: ${err instanceof Error ? err.message : String(err)}`)
+      throw new Error(`GitLab no accesible: ${err instanceof Error ? err.message : String(err)}`, { cause: err })
     }
 
     if (!res.ok) {

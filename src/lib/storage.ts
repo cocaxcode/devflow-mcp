@@ -30,7 +30,7 @@ export function canonicalPath(path: string): string {
   // Resolve the deepest existing ancestor so /link/not-yet-created still maps to /real/not-yet-created.
   let current = normalize(path)
   const rest: string[] = []
-  let resolved = current
+  let resolved: string
   for (;;) {
     try {
       resolved = join(realpathSync.native(current), ...rest)

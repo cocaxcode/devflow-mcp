@@ -223,7 +223,8 @@ export function registerAttachmentTools(server: McpServer, storage: Storage): vo
           config.jiraApiVersion === '2' &&
           attachments.some(
             (a) =>
-              /[!\[\]{}|^\\\r\n:\/\x00-\x1f\x7f]/.test(a.filename) || attachments.filter((b) => b.filename === a.filename).length !== 1,
+              // eslint-disable-next-line no-control-regex -- rejecting control characters in file names is the point
+              /[![\]{}|^\\\r\n:/\x00-\x1f\x7f]/.test(a.filename) || attachments.filter((b) => b.filename === a.filename).length !== 1,
           )
         )
           throw new Error('Filename wiki inseguro o ambiguo; embedded no soportado, sin fallback')
@@ -261,7 +262,7 @@ export function registerAttachmentTools(server: McpServer, storage: Storage): vo
                       ? /^image\/(png|jpeg|gif|webp)$/.test(a.mimeType)
                         ? `!${a.filename}!`
                         : `[^${a.filename}]`
-                      : `[${a.filename.replace(/[\[\]|\r\n]/g, ' ')}|${a.url}]`,
+                      : `[${a.filename.replace(/[[\]|\r\n]/g, ' ')}|${a.url}]`,
                   )
                   .join('\n'),
               ].join('\n\n')
