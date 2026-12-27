@@ -2,14 +2,14 @@
 
 ## Project Overview
 
-MCP server that connects Jira (Cloud + Server) with GitHub/GitLab to automate dev workflows. Branch creation, issue transitions, PR/MR generation, custom flow playbooks, and configurable rules. 32 tools.
+MCP server that connects Jira (Cloud + Server) with GitHub/GitLab to automate dev workflows. Branch creation, issue transitions, PR/MR generation, custom flow playbooks, and configurable rules. 47 tools.
 
 ## Stack
 
 - TypeScript 5.x (strict mode, ESM)
-- @modelcontextprotocol/sdk 1.27.x (unified package)
-- Zod 3.25+ for schema validation
-- yaml 2.7+ for YAML parsing
+- @modelcontextprotocol/sdk 1.32.x (unified package)
+- Zod 4.x for schema validation
+- yaml 2.9+ for YAML parsing
 - Vitest for testing
 - tsup for building (ESM output with shebang, `__PKG_VERSION__` define)
 
@@ -21,14 +21,20 @@ src/
 ├── server.ts         # createServer(storageDir?) factory + INSTRUCTIONS
 ├── tools/            # MCP tool registration (one file per group)
 │   ├── project.ts    # df_project_setup/update/list/switch/delete (5)
-│   ├── jira.ts       # df_issues/issue/statuses/transition/assign/comment (6)
-│   ├── git.ts        # df_branch/find_branch/checkout/pull/merge/push/pr (7)
+│   ├── jira.ts       # df_issues/issue/statuses/transition/assign/comment + get/edit/update_description (9)
+│   ├── attachments.ts# df_attachments/read_attachment/upload_attachments/comment_attachments (4)
+│   ├── checklist.ts  # df_checklist_fields/get_checklist/update_checklist (3)
+│   ├── git.ts        # df_branch/find_branch/checkout/pull/merge/push/pr/pr_status (8)
+│   ├── workflow.ts   # df_status/commit/worklog/finish (4)
 │   ├── flow.ts       # df_flow_create/list/get/update/delete (5)
 │   └── rule.ts       # df_rule_create/list/get/update/toggle/delete/project_override/project_add/project_remove (9)
 ├── lib/
-│   ├── types.ts      # Shared TypeScript interfaces
-│   ├── storage.ts    # JSON file storage in ~/.devflow-mcp/
-│   ├── git-exec.ts   # Shell git command execution
+│   ├── types.ts      # Shared TypeScript interfaces, default rules/flows, VALID_TOOL_NAMES
+│   ├── storage.ts    # JSON/YAML storage in ~/.devflow-mcp/, canonicalPath, projectCwd
+│   ├── git-exec.ts   # Shell git command execution (no upstream: unpushed = not on any remote)
+│   ├── branch.ts     # Branch types/template/slug, issue key from branch, remote validation
+│   ├── rules.ts      # Declarative rule matching, block/warn outcome
+│   ├── secrets.ts    # env:VAR secret references
 │   ├── git/
 │   │   ├── factory.ts   # createGitProvider() factory
 │   │   ├── detect.ts    # Auto-detect Git provider from remote
@@ -46,7 +52,10 @@ src/
 - **Error handling**: Return `{ isError: true }`, never throw from tool handlers
 - **Logging**: ONLY `console.error()` — stdout is reserved for JSON-RPC
 - **Storage**: JSON files in `~/.devflow-mcp/`, configurable via env
-- **Confirm pattern**: Destructive tools (df_transition, df_branch, df_push, df_merge) require `confirm: true`
+- **Confirm pattern**: Tools with side effects (df_transition, df_assign, df_comment, df_branch, df_push, df_merge, df_pr, df_commit, df_worklog, df_finish, descriptions, attachments) require `confirm: true`; without it they return a preview
+- **No upstream**: never configure `branch.<name>.remote/merge`. Create with `--no-track`, push with explicit `<remote> refs/heads/X:refs/heads/X`, ignore any existing upstream
+- **Rules**: built-ins are checked by name in the tools and honour block/warn; custom rules are enforced only when they declare `match`
+- **New tools**: add to `VALID_TOOL_NAMES` (flows validate against it) and to README/CLAUDE counts
 - **Git provider factory**: Auto-detects GitHub vs GitLab from remote URL
 - **Instructions field**: Server provides behavioral guidance to AI clients
 
@@ -56,24 +65,24 @@ src/
 ~/.devflow-mcp/                     # Global (configurable via DEVFLOW_DIR)
 ├── projects/
 │   └── {name}.json                 # Project configs (Jira + Git credentials)
-├── active-project                  # Currently active project
 ├── flows/
-│   └── {name}.json                 # Flow playbook definitions
-└── rules/
-    ├── global/
-    │   └── {name}.json             # Global rules
-    └── projects/
-        └── {project}/
-            └── {name}.json         # Per-project rule overrides
+│   └── {name}.yaml                 # Flow playbooks (start-task, pr-ready, finish-task seeded)
+├── rules/
+│   └── {name}.json                 # Global rules (4 built-ins seeded once)
+└── config.json                     # defaultFlowsVersion, defaultRulesSeeded
 ```
 
-## 32 MCP Tools
+The active project is per server instance (in memory), not a file. Per-project rules and overrides are
+stored inside the project JSON (`projectRules`, `ruleOverrides`). `DEVFLOW_MCP_DIR` overrides the base dir.
+
+## 47 MCP Tools
 
 | Group | Tools | Count |
 |-------|-------|-------|
 | Project | df_project_setup/update/list/switch/delete | 5 |
-| Jira | df_issues/issue/statuses/transition/assign/comment | 6 |
-| Git | df_branch/find_branch/checkout/pull/merge/push/pr | 7 |
+| Jira | df_issues/issue/statuses/transition/assign/comment, descriptions (3), attachments (4), checklist (3) | 16 |
+| Git | df_branch/find_branch/checkout/pull/merge/push/pr/pr_status | 8 |
+| Workflow | df_status/commit/worklog/finish | 4 |
 | Flow | df_flow_create/list/get/update/delete | 5 |
 | Rule | df_rule_create/list/get/update/toggle/delete/project_override/project_add/project_remove | 9 |
 

@@ -4,7 +4,7 @@
   <h1 align="center">@cocaxcode/devflow-mcp</h1>
   <p align="center">
     <strong>Your Jira + GitHub/GitLab workflow, handled by your AI assistant.</strong><br/>
-    One MCP server. 33 tools. Say what you need, it gets done.
+    One MCP server. 47 tools. Say what you need, it gets done.
   </p>
 </p>
 
@@ -15,7 +15,7 @@
   <a href="https://www.npmjs.com/package/@cocaxcode/devflow-mcp">
     <img src="https://img.shields.io/npm/dm/@cocaxcode/devflow-mcp.svg?style=flat-square" alt="downloads" />
   </a>
-  <img src="https://img.shields.io/badge/tools-33-blueviolet?style=flat-square" alt="tools" />
+  <img src="https://img.shields.io/badge/tools-47-blueviolet?style=flat-square" alt="tools" />
   <img src="https://img.shields.io/badge/tests-97-brightgreen?style=flat-square" alt="tests" />
   <img src="https://img.shields.io/badge/node-%3E%3D20-339933?style=flat-square&logo=node.js&logoColor=white" alt="node" />
   <a href="https://github.com/cocaxcode/devflow-mcp/blob/master/LICENSE">
@@ -40,7 +40,7 @@
 
 ## Overview
 
-The most complete MCP server for developer workflow automation. 33 tools that connect Jira (Cloud + Server) with GitHub/GitLab (cloud + self-hosted) — so your AI assistant can manage issues, branches, PRs, and deployments without you ever opening a browser tab.
+The most complete MCP server for developer workflow automation. 47 tools that connect Jira (Cloud + Server) with GitHub/GitLab (cloud + self-hosted) — so your AI assistant can manage issues, branches, PRs, and deployments without you ever opening a browser tab.
 
 It auto-detects your Jira version and git provider, enforces configurable safety rules, and lets you define custom YAML flow playbooks for repeatable workflows. Projects are configured once and remembered — each with its own Jira instance, git provider, branch conventions, credentials, and directory scopes. The project that matches your current directory activates automatically (default), or you can switch to another for the session (active). **All credentials stay local in `~/.devflow-mcp/` — nothing is synced, nothing is tracked, nothing leaves your machine.**
 
@@ -277,14 +277,14 @@ This means you can work across multiple projects with different Jira instances a
 
 ## Tools
 
-42 tools organized in 5 categories.
+47 tools organized in 6 categories: projects (5), Jira (16), Git (8), workflow (4), flows (5) and rules (9).
 
 ### Projects (5)
 
 | Tool | Description |
 |------|-------------|
-| `df_project_setup` | Configure a new project (Jira + Git, auto-detects everything) |
-| `df_project_update` | Modify project configuration |
+| `df_project_setup` | Configure a new project (Jira + Git, auto-detects everything). Optional `path`, `gitProvider`, `gitRemote`, `branchTemplate` |
+| `df_project_update` | Modify project configuration (incl. `gitRemote`, `branchTemplate`, `addPath`) |
 | `df_project_list` | List all configured projects (shows default + active) |
 | `df_project_switch` | Switch the active project for the current session |
 | `df_project_delete` | Delete a project |
@@ -303,11 +303,36 @@ df_project_setup with:
 
 Auto-detects:
   - Jira Cloud (API v3)
-  - GitHub (org/my-project)
+  - GitHub / GitHub Enterprise / GitLab (from the remote URL)
   - Base branch: main
-  - Scope: your CWD (auto-added)
+  - Scope: `path` or your CWD (stored with symlinks resolved)
 ```
+
+Optional settings:
+
+| Field | Default | Purpose |
+|-------|---------|---------|
+| `path` | CWD | Absolute path of the repository to configure |
+| `gitProvider` | auto | Force `github`/`gitlab` when the host name is ambiguous |
+| `gitRemote` | `origin` | Remote used by fetch/pull/push/branch |
+| `branchTemplate` | `{type}/{key}-{desc}` | Branch naming; must contain `{key}` |
 </details>
+
+#### Secrets as environment references
+
+Any secret (`jiraToken`, `jiraPat`, `gitToken`, even `jiraEmail`) can be given as `env:VARIABLE_NAME`.
+The project file then stores only the reference and the value is read from the environment of the
+MCP server process at runtime, so tokens are not kept in plain text on disk:
+
+```json
+"env": { "DEVFLOW_JIRA_TOKEN": "...", "DEVFLOW_GH_TOKEN": "..." }
+```
+
+```
+df_project_setup: jiraToken="env:DEVFLOW_JIRA_TOKEN", gitToken="env:DEVFLOW_GH_TOKEN", ...
+```
+
+Plain values keep working. A missing variable fails with an explicit error naming it.
 
 ### Jira
 
@@ -319,11 +344,11 @@ actual MCP image content; PDF/Office documents are file-only (no OCR/parser).
 
 | Tool | Description | Confirmation |
 |------|-------------|:---:|
-| `df_issues` | List my assigned issues (filters by project) | -- |
+| `df_issues` | List my open assigned issues (`statusCategory != Done`, any language) | -- |
 | `df_issue` | Full issue detail | -- |
 | `df_statuses` | Available transitions for an issue | -- |
 | `df_transition` | Move issue to another status | Yes |
-| `df_assign` | Assign issue to current user | -- |
+| `df_assign` | Assign an unassigned issue to the current user | Yes |
 | `df_attachments` | List verified ticket attachment metadata; read-only | -- |
 | `df_read_attachment` | Read by ticket attachment ID: MCP raster image, UTF-8 TXT/CSV/JSON text, or private local file | -- |
 | `df_upload_attachments` | Upload explicit user-selected paths to own ticket; bound one-use metadata preview | Preview + token |
@@ -421,21 +446,31 @@ atomic compare-and-swap: concurrent changes or reassignment after the last read 
 before the PUT can still be overwritten. These protections do not apply to the legacy
 full-replacement tool. Verify Jira's response and reread the issue when appropriate.
 
-### Git (7)
+### Git (8)
 
 | Tool | Description | Confirmation |
 |------|-------------|:---:|
-| `df_branch` | Create branch (`feat/` or `fix/`) from the freshly fetched remote base, without upstream | Yes |
-| `df_find_branch` | Search branch by issue key | -- |
-| `df_checkout` | Switch branch (with safety guard) | -- |
-| `df_pull` | Pull current branch from remote | -- |
-| `df_push` | Push current branch to the same-name branch on `origin` (never sets upstream) | Yes |
+| `df_branch` | Create branch from the freshly fetched remote base, without upstream. Types: `feat`, `fix`, `chore`, `refactor`, `hotfix`, `docs`, `test`, `perf`; description is slugified (`"Añadir login"` → `anadir-login`); name follows the project `branchTemplate` | Yes |
+| `df_find_branch` | Search local/remote branches by issue key (any remote) | -- |
+| `df_checkout` | Switch branch (with safety guard); remote branches become plain local branches | -- |
+| `df_pull` | Fast-forward only pull of the same-name branch; reports divergence instead of merging | -- |
+| `df_push` | Push current branch to the same-name branch on the project remote (never sets upstream) | Yes |
 | `df_merge` | Merge a branch into the current one | Yes |
-| `df_pr` | Create PR (GitHub) or MR (GitLab) | -- |
+| `df_pr` | Create PR/MR: optional `base`, `draft`, `reviewers`, `labels`; prefixes the issue key from the branch; requires the branch to be pushed | Yes |
+| `df_pr_status` | PR/MR state, draft, mergeability, checks/pipeline and reviews | -- |
 
-> **Important:** `df_branch`, `df_checkout`, and `df_push` verify the working directory before executing. They **block if there are uncommitted files or unpushed commits**, listing exactly what needs attention. This prevents accidental work loss.
+> **Important:** `df_branch` and `df_checkout` verify the working directory before executing. They **block if there are uncommitted files or commits not present on any remote**, listing exactly what needs attention. This prevents accidental work loss.
 >
-> **No upstream tracking:** devflow never configures `branch.<name>.remote/merge`. Branches are created with `--no-track`, remote branches are checked out as plain local branches, and pushes use an explicit `origin refs/heads/<branch>:refs/heads/<branch>` refspec. "Unpushed" means commits that no remote-tracking ref contains.
+> **No upstream tracking:** devflow never configures `branch.<name>.remote/merge`. Branches are created with `--no-track`, remote branches are checked out as plain local branches, and pushes use an explicit `<remote> refs/heads/<branch>:refs/heads/<branch>` refspec. A manually configured upstream is ignored, so a branch tracking `main` can never push into `main`. This holds even with `branch.autoSetupMerge=always` or `push.autoSetupRemote=true`.
+
+### Workflow (4)
+
+| Tool | Description | Confirmation |
+|------|-------------|:---:|
+| `df_status` | One-call summary: branch, issue (from branch name) with Jira status, uncommitted files, commits to push, ahead/behind base, PR/MR with checks. Optional `fetch` | -- |
+| `df_commit` | Commit with `PROJ-123: message` (key from branch), `files` or `all`; runs repo hooks | Yes |
+| `df_worklog` | Log time (`1h 30m`, `45m`, `1.5h`) on the branch issue or an explicit one | Yes |
+| `df_finish` | After merge: verifies the branch is in the remote base (ancestry, or merged PR for squash), switches to the updated base (fast-forward) and deletes the local branch. Does not touch the remote branch or Jira | Yes |
 
 ### Flows (5)
 
@@ -447,11 +482,13 @@ full-replacement tool. Verify Jira's response and reread the issue when appropri
 | `df_flow_update` | Modify an existing flow |
 | `df_flow_delete` | Delete a flow (protects `start-task`) |
 
+Default flows: `start-task`, `pr-ready`, `finish-task` (see [Flows](#flows)).
+
 ### Rules (9)
 
 | Tool | Description | Level |
 |------|-------------|-------|
-| `df_rule_create` | Create a global rule | Global |
+| `df_rule_create` | Create a global rule (optional enforceable `match`) | Global |
 | `df_rule_list` | List all rules | Global |
 | `df_rule_get` | View rule details | Global |
 | `df_rule_update` | Modify a rule | Global |
@@ -491,27 +528,39 @@ steps:
     note: "Assign the issue if it has no assignee"
 ```
 
+### Default: `pr-ready`
+
+Triggered by _"PR ready"_ / _"open the PR"_: `df_status` → `df_push` → `df_issue` (to write the description) → `df_pr` (preview, then confirm) → `df_statuses` + `df_transition` to *In Review* (skipped if the workflow has none) → `df_comment` with the PR link.
+
+### Default: `finish-task`
+
+Triggered by _"it was merged"_ / _"finish task"_: `df_pr_status` → `df_finish` → optional `df_worklog`. The issue is not closed (see `no-close-issues`).
+
+Existing installations receive new default flows once; a default flow you delete is not recreated.
+
 ### Custom flows
 
 Create your own by asking naturally:
 
-> _"Create a flow called 'finish-task' that pushes, creates a PR, and comments on Jira"_
+> _"Create a flow called 'hotfix' that branches as hotfix, commits, pushes and opens a draft PR against release"_
 
 ```yaml
-name: finish-task
-trigger: "when the user says 'finish task', 'wrap up' + issue ID"
+name: hotfix
+trigger: "when the user says 'hotfix' + issue ID"
 steps:
+  - tool: df_branch
+    confirm: true
+    note: "type hotfix"
+  - tool: df_commit
+    confirm: true
   - tool: df_push
     confirm: true
-    note: "Push pending commits"
   - tool: df_pr
-    note: "Create PR/MR to base branch"
-  - tool: df_comment
     confirm: true
-    note: "Comment on the issue with the PR link"
+    note: "base: release, draft: true"
 ```
 
-The `start-task` flow can be modified but not deleted. Use `df_flow_update` to change any flow's steps, trigger, or name.
+The `start-task` flow can be modified but deleting it requires `confirm: true`. Use `df_flow_update` to change any flow's steps, trigger, or name.
 
 ---
 
@@ -543,15 +592,32 @@ df_rule_project_add: name="no-push-friday", scope="git", action="warn"
 df_rule_project_remove: name="no-close-issues"
 ```
 
+Default rules honour their `action`: switch one to `warn` (`df_rule_update`) and the action proceeds with a `warnings` entry instead of being blocked.
+
 ### Custom rules
+
+A rule with a `match` is **enforced by the server**; without `match` it is **advisory** text that the AI reads with `df_rule_list` (each rule is listed with `enforcement: builtin | enforced | advisory`).
 
 ```
 df_rule_create:
-  name: "no-push-friday"
-  description: "Warn when pushing on Fridays"
-  scope: "git"       # git | jira | all
-  action: "warn"     # block | warn
+  name: "branch-prefix"
+  description: "Branches must start with feat/, fix/ or chore/"
+  scope: "git"                 # git | jira | all
+  action: "block"              # block | warn
+  match:
+    tools: ["df_branch", "df_push"]          # optional
+    branch: "^(?!(feat|fix|chore)/)"          # regex on the branch involved
+
+df_rule_project_add:
+  name: "qa-by-qa-team"
+  description: "Only QA moves issues to QA"
+  scope: "jira"
+  action: "block"
+  match:
+    targetStatus: "^qa$"                      # case-insensitive regex on the target status
 ```
+
+All declared `match` fields must hold. `branch` is evaluated by `df_branch`, `df_push`, `df_merge` (source branch), `df_pr` and `df_commit`; `targetStatus` by `df_transition`.
 
 > **Note:** **Rule resolution order:** Global rules load first, then project overrides are applied (project wins), then project-specific rules are added. Rules are filtered by scope and enabled state before evaluation.
 
@@ -567,14 +633,18 @@ Everything lives in `~/.devflow-mcp/` — your home directory, never inside any 
 │   ├── my-project.json    # Jira URL, token, GitHub PAT, branch rules, scopes
 │   └── other-project.json
 ├── flows/                 # Flow definitions (.yaml)
-│   └── start-task.yaml
+│   ├── start-task.yaml
+│   ├── pr-ready.yaml
+│   └── finish-task.yaml
 ├── rules/                 # Global rules (.json)
 │   ├── no-merge-to-base.json
 │   ├── no-merge-from-dev.json
 │   ├── no-close-issues.json
 │   └── only-own-issues.json
-└── config.json            # Server configuration
+└── config.json            # Seeding markers (default flows/rules)
 ```
+
+Project rules and rule overrides live inside each project file (`projectRules`, `ruleOverrides`).
 
 **Project resolution works automatically:** devflow-mcp matches your current working directory against each project's `paths` (scopes). The matching project becomes the **default**. You can override it for the session with `df_project_switch`, which sets the **active** project. On restart, the active project resets to whatever the default is for your CWD. If no match is found and no active project is set, it prompts you to configure with `df_project_setup`.
 
@@ -604,7 +674,7 @@ See [setup, examples, source documentation, and concurrency limits](docs/smart-c
 | Provider | API |
 |----------|-----|
 | GitHub (cloud) | REST API v3 |
-| GitHub Enterprise | REST API v3 (custom URL) |
+| GitHub Enterprise | REST API v3 (`https://host/api/v3`, detected from `github.*` / `*.ghe.com` hosts or `gitProvider: github`) |
 | GitLab (cloud) | REST API v4 |
 | GitLab self-hosted | REST API v4 (custom URL) |
 
@@ -622,6 +692,9 @@ src/
 │   ├── types.ts          # Interfaces, defaults, valid tool names
 │   ├── storage.ts        # CRUD: projects, flows, rules, config
 │   ├── git-exec.ts       # Git CLI wrapper (execFile)
+│   ├── branch.ts         # Branch types, templates, slugs, issue key parsing, remote
+│   ├── rules.ts          # Declarative rule matching and block/warn outcome
+│   ├── secrets.ts        # env:VAR secret references
 │   ├── jira/
 │   │   ├── client.ts     # JiraClient (Cloud v3 + Server v2)
 │   │   └── types.ts      # Raw Jira API response shapes
@@ -633,15 +706,18 @@ src/
 │       └── types.ts      # Git provider interfaces
 └── tools/
     ├── project.ts        # 5 tools: setup, update, list, switch, delete
-    ├── jira.ts           # 6 tools: issues, issue, statuses, transition, assign, comment
-    ├── git.ts            # 7 tools: branch, find_branch, checkout, pull, push, merge, pr
+    ├── jira.ts           # 9 tools: issues, issue, statuses, transition, assign, comment, descriptions
+    ├── attachments.ts    # 4 tools: list, read, upload, comment attachments
+    ├── checklist.ts      # 3 tools: Smart Checklist DC (opt-in)
+    ├── git.ts            # 8 tools: branch, find_branch, checkout, pull, push, merge, pr, pr_status
+    ├── workflow.ts       # 4 tools: status, commit, worklog, finish
     ├── flow.ts           # 5 tools: create, list, get, update, delete
     └── rule.ts           # 9 tools: CRUD global + 3 project-level
 ```
 
 **Stack:** TypeScript &middot; MCP SDK &middot; Zod &middot; YAML &middot; tsup
 
-**Tests:** 4 suites &middot; 51 tests (Vitest + InMemoryTransport)
+**Tests:** 15 suites &middot; 272 tests (Vitest + InMemoryTransport, real git repos with local bare remotes)
 
 ---
 

@@ -25,8 +25,13 @@ PROYECTOS:
 
 COMPORTAMIENTO:
 - df_checkout y df_branch bloquean si hay cambios sin commitear o commits que no estan en ningun remote. Si pasa, avisa al usuario.
-- devflow nunca configura upstream: df_branch crea con --no-track, df_checkout de remotas crea rama local sin tracking y df_push empuja a la rama del mismo nombre en origin.
-- df_transition, df_branch, df_update_description y df_edit_description requieren confirm:true para ejecutar.
+- devflow nunca configura upstream: df_branch crea con --no-track, df_checkout de remotas crea rama local sin tracking y df_push empuja a la rama del mismo nombre en el remote del proyecto.
+- Para saber en que punto esta la tarea usa primero df_status (rama, issue deducido de la rama, cambios, commits sin subir, PR y checks).
+- df_commit antepone la clave del issue; df_pr exige la rama subida y antepone la clave al titulo; df_finish limpia la rama tras el merge.
+- df_pr, df_commit, df_worklog, df_finish y df_assign requieren confirm:true; sin confirm devuelven preview que debes ensenar al usuario.
+- Si una respuesta trae "warnings" (reglas en modo warn), comunicaselos al usuario.
+- Flows por defecto: start-task (empezar tarea), pr-ready (PR listo) y finish-task (tras el merge).
+- df_transition, df_branch, df_push, df_merge, df_comment, df_update_description y df_edit_description requieren confirm:true para ejecutar.
 - Para preservar formato usa df_get_description y df_edit_description: inspecciona el preview y confirma con revision y confirmationToken del mismo preview.
 - df_update_description reemplaza toda la descripcion y su formato; solo permite issues asignados al usuario actual.
 - df_checklist_fields y df_get_checklist solo leen custom fields. df_update_checklist requiere preview y confirm:true con revision y confirmationToken exactos; nunca edita description.
@@ -35,7 +40,7 @@ COMPORTAMIENTO:
 - df_upload_attachments solo acepta paths absolutos explicitos del usuario; nunca buscar/inferir archivos ni subir credenciales. Preview no lee contenido. Subidas y df_comment_attachments requieren ticket propio, preview y confirmationToken vigente de un solo uso; confirma exactamente la seleccion del usuario.
 - Para subir y comentar: primero upload verificado, luego preview/confirm de comentario con los IDs existentes. Si falla comentario o verificacion no repetir subidas; informar parciales y releer Jira. Cloud usa enlaces ADF, Server wiki links; no inventar nodos media.
 - df_issue, df_find_branch y df_statuses solo leen datos, sin efectos secundarios.
-- El usuario puede configurar reglas (df_rule_create/list/toggle/update/delete) que bloquean o advierten sobre acciones. Consulta las reglas activas con df_rule_list cuando sea relevante.
+- El usuario puede configurar reglas (df_rule_create/list/toggle/update/delete) que bloquean o advierten sobre acciones. Las que tienen match las aplica el servidor; las advisory (sin match) debes respetarlas tu: consultalas con df_rule_list cuando sea relevante.
 
 CREDENCIALES — REGLA CRITICA:
 - NUNCA inventes ni asumas credenciales (emails, tokens, passwords, URLs de Jira).
